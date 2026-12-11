@@ -2,6 +2,7 @@ const express = require("express");
 const cors = require("cors");
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 const config = require("./config");
 const meCmd = require("./commands/me");
 const togglesCmd = require("./commands/toggles");
@@ -11,9 +12,7 @@ const moderationCmd = require("./commands/moderation");
 const startTime = Date.now();
 let totalCommandsExecuted = 0;
 
-// ہر نمبر کے لیے فعال ساکٹس کا میپ
 const activeSockets = new Map();
-// ایک ہی کنکشن میں ڈپلیکیٹ ایکٹو میسج روکنے کے لیے
 const sentActiveNotice = new Set();
 
 const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
@@ -39,36 +38,976 @@ function formatUptime(ms) {
   return `${days}d ${hours}h ${minutes}m ${seconds}s`;
 }
 
+function formatRamUsage() {
+  const usedMb = (process.memoryUsage().rss / (1024 * 1024)).toFixed(2);
+  const totalGb = (os.totalmem() / (1024 * 1024 * 1024)).toFixed(2);
+  return `${usedMb} MB / ${totalGb} GB`;
+}
+
+const MENU_SECTIONS = [
+  {
+    title: "ᴍᴀɪɴ ᴍᴇɴᴜ",
+    items: ["ᴏᴡɴᴇʀ", "ɢɪᴛʜᴜʙsᴛᴀʟᴋ", "ᴀʟɪᴠᴇ", "ᴍᴇɴᴜ", "ᴘɪɴɢ", "ʀᴇᴘᴏ", "ʙᴏᴍʙᴇʀ", "ғᴇᴛᴄʜ"],
+  },
+  {
+    title: "ᴏᴡɴᴇʀ ᴍᴇɴᴜ",
+    items: [
+      "ᴠᴠ",
+      "ᴠᴠ2",
+      "ᴛᴏᴄʜᴀɴɴᴇʟ",
+      "ᴄʜᴊɪᴅ",
+      "ғᴜʟʟᴘᴘ",
+      "ʟᴇᴀᴠᴇ",
+      "ɪᴋ",
+      "ɢᴄʙᴀɴ",
+      "ʙʟᴏᴄᴋ",
+      "ᴜɴʙʟᴏᴄᴋ",
+      "ᴍsɢ",
+      "ᴀᴜᴛᴏᴄʜʀᴇᴀᴄᴛ",
+      "sᴛᴀᴛᴜs",
+      "ᴘᴀɪʀ",
+      "ᴘᴀʏᴍsɢ",
+      "ғᴏʀᴡᴀʀᴅ",
+      "ᴄᴏᴜɴᴛx",
+      "ᴄᴏᴜɴᴛ",
+      "ᴜᴘᴅᴀᴛᴇ",
+    ],
+  },
+  {
+    title: "ᴅᴏᴡɴʟᴏᴀᴅ ᴍᴇɴᴜ",
+    items: [
+      "ᴘʟᴀʏ",
+      "ɪsʟᴀᴍɪᴄ",
+      "ᴛᴇsᴛɪᴄᴋᴇʀ",
+      "ᴀᴘᴋ",
+      "ᴄᴀᴘᴄᴜᴛ",
+      "ᴅʀᴀᴍᴀ",
+      "ғʙ",
+      "ɪɢᴅʟ",
+      "ᴍᴇᴅɪᴀғɪʀᴇ",
+      "ᴍᴇɢᴀᴅʟ",
+      "ᴘɪɴᴛᴇʀᴇsᴛ",
+      "ᴛᴛᴍᴘ3",
+      "ɪɢᴍᴘ3",
+      "ᴛɪᴋᴛᴏᴋ",
+      "ᴛɪᴋᴛᴏᴋ2",
+      "ᴛɪᴋᴛᴏᴋ3",
+      "ʏᴛᴘᴏsᴛ",
+      "ᴅʀᴀᴍᴀ",
+      "ɢɪᴛᴄʟᴏɴᴇ",
+      "ᴍᴏᴠɪᴇ",
+      "ɴᴀᴀᴛ",
+      "ᴘɪɴᴠɪᴅᴇᴏ",
+      "sᴘᴏᴛɪғʏ",
+      "ᴛsᴛɪᴄᴋᴇʀ",
+      "ᴛsᴛɪᴄᴋᴇʀ",
+      "ᴛɪᴋᴛᴏᴋsᴇᴀʀᴄʜ",
+      "ᴛɪᴋᴛᴏᴋsᴇᴀʀᴄʜ2",
+      "ᴛᴛs",
+    ],
+  },
+  {
+    title: "ɢʀᴏᴜᴘ ᴍᴇɴᴜ",
+    items: [
+      "ᴀɴᴛɪʙᴏᴛ",
+      "ʙᴏᴛʟɪsᴛ",
+      "ᴋɪᴄᴋʙᴏᴛ",
+      "ᴀɴᴛɪʙᴏᴛʜᴇʟᴘ",
+      "ᴅᴇʟᴇᴛᴇ",
+      "ᴅɪsᴍɪssᴀʟʟ",
+      "ᴅᴇʟɢᴄsᴛᴀᴛᴜs",
+      "ᴜɴᴍᴜᴛᴇ",
+      "ᴍᴜᴛᴇ",
+      "ᴛᴀɢᴀʟʟ",
+      "ᴋɪᴄᴋ",
+      "ᴘʀᴏᴍᴏᴛᴇ",
+      "ᴅᴇᴍᴏᴛᴇ",
+      "ɢᴄᴘᴘ",
+      "ʀᴇᴠᴏᴋᴇ",
+      "ʟɪɴᴋ",
+      "ɢɪɴғᴏ",
+      "ᴜᴘᴅᴀᴛᴇɢᴅᴇsᴄ",
+      "ᴜᴘᴅᴀᴛᴇɢɴᴀᴍᴇ",
+      "ᴘᴏʟʟ",
+      "ᴏᴜᴛ",
+      "ɴᴇᴡɢᴄ",
+      "ᴇɴᴅ",
+      "ᴊᴏɪɴ",
+      "ɪɴᴠɪᴛᴇ",
+      "ᴀᴄᴄᴇᴘᴛᴀʟʟ",
+      "ʀᴇᴊᴇᴄᴛᴀʟʟ",
+      "ʀᴇǫᴜᴇsᴛs",
+      "ᴀᴄᴄᴇᴘᴛ",
+      "ʀᴇᴊᴇᴄᴛ",
+      "ᴀᴅᴅ",
+      "ɢᴄsᴛᴀᴛᴜs",
+      "ʜɪᴅᴇᴛᴀɢ",
+      "ᴄʜʀᴇᴀᴄᴛ",
+      "ᴠᴏᴛᴇ",
+      "ᴛᴀɢᴀᴅᴍɪɴs",
+      "ʙʀᴏᴀᴅᴄᴀsᴛ",
+    ],
+  },
+  {
+    title: "ᴜᴛɪʟɪᴛʏ ᴍᴇɴᴜ",
+    items: [
+      "ʙᴏᴏᴍ",
+      "ᴜᴘᴛɪᴍᴇ",
+      "ᴡᴇᴀᴛʜᴇʀ",
+      "ᴄᴏɴᴠᴇʀᴛ",
+      "sɪᴍᴅᴀᴛᴀ",
+      "ʀᴀᴡ",
+      "ᴅᴇғɪɴᴇ",
+      "ɢᴇᴛɪᴍᴀɢᴇ",
+      "ɴᴇᴡs",
+      "ᴍᴏᴠɪᴇɪɴғᴏ",
+      "ғɪɴᴅ",
+      "ᴘʀᴀʏᴛɪᴍᴇ",
+      "ᴄᴀᴘᴛɪᴏɴ",
+      "ʀᴡ",
+      "ᴘʟᴀʏsᴛᴏʀᴇ",
+      "sᴛs",
+      "ʀs",
+      "ss",
+      "ᴄᴏᴜɴᴛʀʏɪɴғᴏ",
+      "ᴄᴏɴᴠᴇʀᴛ",
+      "ʀᴄᴏʟᴏʀ",
+      "ʙɪɴᴀʀʏ",
+      "ᴅʙɪɴᴀʀʏ",
+      "ʙᴀsᴇ64",
+      "ᴜɴʙᴀsᴇ64",
+      "ᴜʀʟᴇɴᴄᴏᴅᴇ",
+      "ᴜʀʟᴅᴇᴄᴏᴅᴇ",
+      "ᴛɪᴍᴇɴᴏᴡ",
+      "ᴅᴀᴛᴇ",
+      "ᴄᴀʟᴄᴜʟᴀᴛᴇ",
+      "ᴘᴇʀsᴏɴ",
+      "ʀᴇᴀᴅᴍᴏʀᴇ",
+      "ᴍsɢ",
+      "ʀᴇᴘᴏʀᴛ",
+      "ᴛᴇᴍᴘᴍᴀɪʟ",
+      "ᴄʜᴇᴄᴋᴍᴀɪʟ",
+      "ᴡɪᴋɪᴘᴇᴅɪᴀ",
+      "ᴡsᴛᴀʟᴋ",
+      "ᴜʀʟ",
+      "ᴠɪᴅᴇᴏᴜʀʟ",
+    ],
+  },
+  {
+    title: "ᴀᴜᴅɪᴏ ᴍᴇɴᴜ",
+    items: ["ᴛᴏᴍᴘ3", "ᴛᴏᴘᴛᴛ", "ᴛᴏᴍᴘ3", "ᴛᴏᴘᴛᴛ"],
+  },
+  {
+    title: "ᴍɪsᴄ ᴍᴇɴᴜ",
+    items: ["ʀᴇᴘᴏʀᴛ", "ᴀғᴋ"],
+  },
+  {
+    title: "ᴏᴛʜᴇʀ ᴍᴇɴᴜ",
+    items: [
+      "ɪᴍɢ",
+      "ɪᴍɢ2",
+      "ɢᴘᴀss",
+      "ɢᴇᴛᴘᴘ",
+      "ɢᴇᴛᴘᴘ",
+      "ɪᴍɢ",
+      "ɪᴍɢ2",
+      "ᴍᴇᴇ",
+      "sʀᴇᴘᴏ",
+      "ɪǫᴄ",
+      "ᴛʀᴛ",
+    ],
+  },
+  {
+    title: "sᴇᴛᴛɪɴɢs ᴍᴇɴᴜ",
+    items: [
+      "ᴡᴇʟᴄᴏᴍᴇ",
+      "ɢᴏᴏᴅʙʏᴇ",
+      "sᴇᴛᴡᴇʟᴄᴏᴍᴇ",
+      "sᴇᴛɢᴏᴏᴅʙʏᴇ",
+      "ᴀɴᴛɪᴇᴅɪᴛ",
+      "ᴇᴅɪᴛᴘᴀᴛʜ",
+      "ᴀᴜᴛᴏʀᴇᴀᴅ",
+      "ᴀɴᴛɪʟɪɴᴋ",
+      "ᴀɴᴛɪᴅᴇʟᴇᴛᴇ",
+      "ʀᴇᴄᴏʀᴅɪɴɢ",
+      "sᴛᴀᴛᴜsᴠɪᴇᴡ",
+      "ᴀᴜᴛᴏʀᴇᴀᴄᴛ",
+      "ᴀɴᴛɪᴄᴀʟʟ",
+      "ᴀɴᴛɪᴄᴀʟʟᴍsɢ",
+      "ᴀᴅᴍɪɴᴀᴄᴛɪᴏɴ",
+      "ᴀᴜᴛᴏᴛʏᴘɪɴɢ",
+      "ᴏɴʟɪɴᴇ",
+      "ᴍᴏᴅᴇ",
+      "ᴘʀᴇғɪx",
+      "ʙᴏᴛɴᴀᴍᴇ",
+      "ᴏᴡɴᴇʀɴᴀᴍᴇ",
+      "ᴏᴡɴᴇʀɴᴜᴍʙᴇʀ",
+      "ᴅᴇsᴄʀɪᴘᴛɪᴏɴ",
+      "ʙᴏᴛᴅᴘ",
+      "sᴛɪᴄᴋᴇʀɴᴀᴍᴇ",
+      "ᴅᴇʟᴘᴀᴛʜ",
+      "ʀᴇᴀᴄᴛᴇᴍᴏᴊɪs",
+      "ᴏᴡɴᴇʀᴇᴍᴏᴊɪs",
+      "sᴇᴛᴛɪɴɢs",
+      "sᴇᴛᴄʜᴀɴɴᴇʟ",
+      "ᴍʏᴄʜᴀɴɴᴇʟ",
+      "ᴅᴇʟᴄʜᴀɴɴᴇʟ",
+      "sᴇᴛʀᴇᴀᴄᴛ",
+      "sᴛᴀᴛᴜsᴇᴍᴏᴊɪ",
+      "sᴛᴀᴛᴜsʟɪᴋᴇ",
+      "ʙᴏᴛᴅᴘ",
+      "ᴡᴇʟᴄᴏᴍᴇ",
+      "ɢᴏᴏᴅʙʏᴇ",
+      "sᴇᴛᴡᴇʟᴄᴏᴍᴇ",
+      "sᴇᴛɢᴏᴏᴅʙʏᴇ",
+      "ʙᴀɴʟɪsᴛ",
+      "ʙᴀɴ",
+      "ᴜɴʙᴀɴ",
+      "sᴜᴅᴏ",
+      "ᴅᴇʟsᴜᴅᴏ",
+      "ʟɪsᴛsᴜᴅᴏ",
+      "ᴀɴᴛɪᴇᴅɪᴛ",
+      "ᴇᴅɪᴛᴘᴀᴛʜ",
+      "ᴀᴜᴛᴏʀᴇᴀᴄᴛ",
+      "ᴀɴᴛɪʟɪɴᴋ",
+      "ᴀɴᴛɪᴅᴇʟᴇᴛᴇ",
+      "ʀᴇᴄᴏʀᴅɪɴɢ",
+      "sᴛᴀᴛᴜsᴠɪᴇᴡ",
+      "ᴀᴜᴛᴏʀᴇᴀᴄᴛ",
+      "ᴀɴᴛɪᴄᴀʟʟ",
+      "ᴀɴᴛɪᴄᴀʟʟᴍsɢ",
+      "ᴀᴅᴍɪɴᴀᴄᴛɪᴏɴ",
+      "ᴀᴜᴛᴏᴛʏᴘɪɴɢ",
+      "ᴏɴʟɪɴᴇ",
+      "ᴍᴏᴅᴇ",
+      "ᴘʀᴇғɪx",
+      "ʙᴏᴛɴᴀᴍᴇ",
+      "ᴏᴡɴᴇʀɴᴀᴍᴇ",
+      "ᴏᴡɴᴇʀɴᴜᴍʙᴇʀ",
+      "ᴅᴇsᴄʀɪᴘᴛɪᴏɴ",
+      "sᴛɪᴄᴋᴇʀɴᴀᴍᴇ",
+      "ᴅᴇʟᴘᴀᴛʜ",
+      "ʀᴇᴀᴄᴛᴇᴍᴏᴊɪs",
+      "ᴏᴡɴᴇʀᴇᴍᴏᴊɪs",
+      "sᴇᴛᴛɪɴɢs",
+      "ᴀɴᴛɪsᴛᴀᴛᴜs",
+      "sᴇᴛsᴛᴀᴛᴜsʀᴇᴀᴄᴛ",
+      "ᴀɴᴛɪᴠᴠ",
+    ],
+  },
+  {
+    title: "sᴇᴛᴛɪɴɢ ᴍᴇɴᴜ",
+    items: [
+      "ᴘʀɪᴠᴀᴄʏ",
+      "ʙʟᴏᴄᴋʟɪsᴛ",
+      "ɢᴇᴛʙɪᴏ",
+      "sᴇᴛᴘᴘᴀʟʟ",
+      "sᴇᴛᴏɴʟɪɴᴇ",
+      "sᴇᴛɴᴀᴍᴇ",
+      "ᴜᴘᴅᴀᴛᴇʙɪᴏ",
+      "ɢʀᴏᴜᴘsᴘʀɪᴠᴀᴄʏ",
+      "ɢᴇᴛᴘʀɪᴠᴀᴄʏ",
+    ],
+  },
+  {
+    title: "sᴇᴀʀᴄʜ ᴍᴇɴᴜ",
+    items: ["ᴛɪᴋᴛᴏᴋsᴛᴀʟᴋ", "xsᴛᴀʟᴋ", "ʏᴛs", "ʏᴛsᴛᴀʟᴋ"],
+  },
+  {
+    title: "ᴛᴏᴏʟs ᴍᴇɴᴜ",
+    items: [
+      "ᴄʜᴜᴍɪ",
+      "ʟᴏᴀᴅɪɴɢ",
+      "ᴄᴅ",
+      "ᴡᴛʜʀ",
+      "ᴛʏᴘᴇ",
+      "sᴘɪɴɴᴇʀ",
+      "ʀᴏᴄᴋᴇᴛ",
+      "ᴄʟᴏᴄᴋ",
+      "ғɪɴɢ",
+      "ʜᴀᴘᴘʏ",
+      "ʜᴇᴀʀᴛ",
+      "ᴀɴɢʀʏ",
+      "sᴀᴅ",
+      "sʜʏ",
+      "ᴍᴏᴏɴ",
+      "ᴄᴏɴғᴜsᴇᴅ",
+      "ɴɪᴋᴀʟ",
+      "ғᴀɴᴄʏ",
+      "sᴀᴠᴇᴡᴇʙ",
+      "ɴᴘᴍ",
+      "sᴛɪᴄᴋᴇʀ",
+      "ᴀᴛᴛᴘ",
+      "ᴀᴜᴅɪᴏsᴛɪᴄᴋᴇʀ",
+      "ᴛɪɴʏ",
+      "ᴄʜᴀɪ",
+      "ᴜᴘsᴄᴀʟᴇ1",
+      "ᴜᴘsᴄᴀʟᴇ2",
+      "ᴜᴘsᴄᴀʟᴇ3",
+      "ᴜᴘsᴄᴀʟᴇ4",
+      "ᴜᴘsᴄᴀʟᴇ5",
+      "ᴜᴘsᴄᴀʟᴇ6",
+      "ᴜᴘsᴄᴀʟᴇ7",
+      "ᴜᴘsᴄᴀʟᴇ8",
+      "ᴜᴘsᴄᴀʟᴇ9",
+      "ᴜᴘsᴄᴀʟᴇ10",
+      "ᴜᴘsᴄᴀʟᴇ11",
+      "ᴜᴘsᴄᴀʟᴇ12",
+      "ᴜᴘsᴄᴀʟᴇ13",
+      "ᴜᴘsᴄᴀʟᴇ14",
+      "ᴜᴘsᴄᴀʟᴇ15",
+      "ᴜᴘsᴄᴀʟᴇ16",
+      "ᴜɴʙʟᴜʀ",
+      "ʙʟᴜʀғᴀᴄᴇ",
+      "ʀᴇᴍᴏᴠᴇʙɢ",
+      "ʀᴇᴍᴏᴠᴇʙɢ2",
+      "ʀᴇᴍɪɴɪ",
+      "ᴇɴʜᴀɴᴄᴇ1",
+      "ᴇɴʜᴀɴᴄᴇ4",
+      "ᴇɴʜᴀɴᴄᴇ8",
+      "ᴇɴʜᴀɴᴄᴇ16",
+      "ᴄᴏʟᴏʀɪᴢᴇ",
+      "sᴀᴠᴇᴄᴏɴᴛᴀᴄᴛ",
+    ],
+  },
+  {
+    title: "ʀᴇᴀᴅɪɴɢ ᴍᴇɴᴜ",
+    items: ["ɴᴏᴠᴇʟ", "ɴᴇxᴛ", "ʙᴀᴄᴋ", "ᴘᴀɢᴇ"],
+  },
+  {
+    title: "ᴍᴏᴅᴇʀᴀᴛɪᴏɴ ᴍᴇɴᴜ",
+    items: ["ʙᴀɴ", "ᴜɴʙᴀɴ", "ʙᴀɴʟɪsᴛ", "sᴜᴅᴏ", "ᴅᴇʟsᴜᴅᴏ", "ʟɪsᴛsᴜᴅᴏ"],
+  },
+  {
+    title: "ʜᴀᴄᴋ ᴍᴇɴᴜ",
+    items: [
+      "ʜᴀᴄᴋ",
+      "ᴍᴏʙɪʟᴇʜᴀᴄᴋ",
+      "ɪɢʜᴀᴄᴋ",
+      "ғʙʜᴀᴄᴋ",
+      "ғʙɪʜᴀᴄᴋ",
+      "sɴᴀᴘʜᴀᴄᴋ",
+      "ʜᴀᴘᴘʏʙɪʀᴛʜᴅᴀʏ",
+      "ʀᴀɪɴ",
+      "ᴠɪʀᴜs",
+      "ʜᴀᴄᴋᴍᴇɴᴜ",
+    ],
+  },
+  {
+    title: "ғᴜɴ ᴍᴇɴᴜ",
+    items: [
+      "ᴄʜᴀʀᴀᴄᴛᴇʀ",
+      "ʀɪɴɢᴛᴏɴᴇ",
+      "ʀᴀɪɴ",
+      "ғɪɢʜᴛ",
+      "ᴘᴜᴢᴢʟᴇ",
+      "sᴛᴏʀʏ",
+      "ᴛʀᴀɴsғᴏʀᴍ",
+      "ᴅᴀɴᴄᴇ",
+      "ʀᴀᴄᴇ",
+      "ᴡᴇᴀᴛʜᴇʀᴄᴀsᴛ",
+      "ᴇᴍᴏᴊɪᴍᴇɴᴜ",
+      "ᴍᴜᴛʜ",
+      "ᴄᴏᴍᴘᴀᴛɪʙɪʟɪᴛʏ",
+      "ᴀᴜʀᴀ",
+      "ʀᴏᴀsᴛ",
+      "8ʙᴀʟʟ",
+      "ᴄᴏᴍᴘʟɪᴍᴇɴᴛ",
+      "ʟᴏᴠᴇᴛᴇsᴛ",
+      "ᴇᴍᴏᴊɪ",
+      "ғᴀᴋᴇᴠᴏᴛᴇ",
+      "ʟɪᴠᴇᴠᴏᴛᴇ",
+      "ғᴀᴋᴇsᴜʙs",
+      "ᴡᴇʟᴄᴏᴍᴇᴠᴏᴛᴇ",
+      "ᴍᴇᴍʙᴇʀɢʀᴏᴡᴛʜ",
+      "ғᴀᴋᴇᴘᴏʟʟ",
+      "ᴠᴏᴛᴇʟɪsᴛ",
+      "ǫᴜᴏᴛᴇ",
+      "ғʟɪʀᴛ",
+      "🖕",
+      "ᴀᴋᴇʟᴀ",
+      "ʙᴇᴡᴀғᴀ",
+      "ᴄʜᴀᴋᴋᴀʀ",
+      "ᴜʟʟᴜʙᴀɴᴀ",
+      "ᴛᴀᴀʟɪʙᴀᴊᴀᴏ",
+      "ɴᴇᴇɴᴅᴜʀᴀɪ",
+      "ᴄʜᴀᴛᴘᴀᴛᴀ",
+      "ᴡᴀɪᴛɪɴɢʀᴏᴏᴍ",
+      "ᴛᴀᴊ",
+      "ʟᴀғᴀɴɢᴀᴀ",
+      "ᴄʜᴏᴄᴏʟᴀᴛᴇᴡᴀʟᴀ",
+      "ʙᴀᴀᴛᴋᴀᴀᴛɴᴀ",
+      "ᴘᴀʟᴀᴛ",
+      "ɢᴀᴀɴᴀsᴜɴᴀᴏ",
+      "ʜᴀᴀᴛʜᴛʜᴀᴍɴᴀ",
+      "ᴄʜᴜᴘʀᴀʜɴᴀ",
+      "ᴘʜᴏᴏʟᴏɴᴋᴀʜᴀᴀʀ",
+      "ɢʜᴏᴏʀᴅᴇᴋʜɴᴀ",
+      "ʙᴀʜᴀᴀɴᴀ",
+      "ᴛᴀʀᴋᴇᴇʙ",
+      "ʜᴀssɪᴄʜʜᴜᴘᴀ",
+      "ᴍᴏʙɪʟᴇʙᴀɴᴅ",
+      "ᴘᴀɢᴀʟᴘᴀɴᴄᴇʀᴛ",
+      "ᴡᴀʟʟᴘᴀᴘᴇʀ",
+      "ᴅᴏɴᴏʙᴀᴀᴛ",
+      "ᴋᴀᴀɴᴘᴀᴋᴀᴅɴᴀ",
+      "ᴛᴀǫᴅɪʀ",
+      "ᴋᴀᴘᴋᴀᴘɪ",
+      "ᴛᴀᴀʀɪғᴄᴏᴍᴍɪᴛ",
+      "ᴄᴀᴘᴛɪᴏɴᴄᴏɴᴛᴇsᴛ",
+      "ᴢʏᴀᴅᴀsᴏᴄʜᴀ",
+      "ɢʜᴀᴢᴀʙ",
+      "ᴏɴʟɪɴᴇᴅᴇᴋʜɴᴀ",
+      "ᴅᴜsʜᴍᴀɴᴋᴀᴅᴜsʜᴍᴀɴ",
+      "ʙᴜʀᴀᴀɴᴀᴍᴀɴᴏ",
+      "ᴍɪʀʀᴏʀᴍɪʀʀᴏʀ",
+      "ᴍᴇʀᴀʜᴇʀᴏ",
+      "ɴᴀᴛᴋʜᴀᴛ",
+      "ᴘᴀʀᴇsʜᴀɴ",
+      "ɪɴᴛᴇʀᴠɪᴇᴡ",
+      "ᴋʜᴇʟᴛᴀᴍᴀᴍ",
+      "ʀɪsʜᴛᴀᴘᴀᴋᴋᴀ",
+      "ᴘʏᴀᴀʀᴅᴜᴋᴀᴀɴ",
+      "ᴢᴀʙᴀᴀɴsᴀᴍʙʜʟᴏ",
+      "ᴊʜᴏᴏᴛᴀᴡᴀᴅᴀ",
+      "sᴏɴᴀᴡᴀʟᴀ",
+      "ɢᴏssɪᴘ",
+      "ғᴜɴɴʏʀɪsʜᴛᴇᴅᴀʀ",
+      "ᴀᴀɴᴋʜᴇʙᴀɴᴅ",
+      "ᴀʟᴠɪᴅᴀɴᴀʜɪ",
+      "ʀᴜɴᴍᴜʀᴇᴇᴅ",
+      "ᴊᴏᴋᴇ",
+      "ʙᴀᴄʜᴀ",
+      "ʙᴀᴄʜɪ",
+      "ᴘɪᴄᴋᴜᴘ",
+      "sʜɪᴘ",
+      "ᴅᴀᴅ",
+      "ᴍᴏᴍ",
+      "sᴏɴ",
+      "ᴅᴀᴜɢʜᴛᴇʀ",
+      "ʙᴏʏғʀɪᴇɴᴅ",
+      "ɢɪʀʟғʀɪᴇɴᴅ",
+      "ᴛᴡɪɴ",
+      "ᴘᴀʀᴛɴᴇʀ",
+      "ʙᴏᴅʏɢᴜᴀʀᴅ",
+      "ʙᴏss",
+      "ᴇᴍᴘʟᴏʏᴇᴇ",
+      "ᴘᴇᴛ",
+      "sᴇʀᴠᴀɴᴛ",
+      "ɪᴅᴏʟ",
+      "ғᴀɴ",
+      "ɢʜᴏsᴛ",
+      "ᴀɴɢᴇʟ",
+      "ᴅᴇᴠɪʟ",
+      "ᴋɪɴɢ",
+      "ǫᴜᴇᴇɴ",
+      "sʟᴀᴠᴇ",
+      "ᴍᴀsᴛᴇʀ",
+      "ɢᴇɴɪᴜs",
+      "ғᴏᴏʟ",
+      "ʀɪᴄʜ",
+      "ᴘᴏᴏʀ",
+      "ʙʜᴀɪ",
+      "ʙᴀʜᴀɴ",
+      "ᴡɪғᴇ",
+      "ʜᴜsʙᴀɴᴅ",
+      "ᴄʜᴀᴄʜᴀ",
+      "ᴄʜᴀᴄʜɪ",
+      "ɴᴀɴᴀ",
+      "ɴᴀɴɪ",
+      "ᴍᴀᴍᴀ",
+      "ᴍᴀᴍɪ",
+      "ʙᴇsᴛғʀɪᴇɴᴅ",
+      "ᴇɴᴇᴍʏ",
+      "ᴄʀᴜsʜ",
+      "ᴛᴇᴀᴄʜᴇʀ",
+      "sᴛᴜᴅᴇɴᴛ",
+      "ʀɪᴠᴀʟ",
+      "ɪsʜǫᴍᴇᴛᴇʀ",
+      "ᴀɴᴅʜᴀɪsʜǫ",
+      "ʟᴀғᴢᴍᴏʜᴀʙʙᴀᴛ",
+      "ᴘᴇʜʟɪɴᴀᴢᴀʀ",
+      "ᴅɪʟʟᴀɢɪ",
+      "ᴋʜᴏᴏʙsᴜʀᴀᴛ",
+      "ᴅʜᴀᴅᴋᴀɴ",
+      "ᴘᴇʜʟᴀᴀᴋʜᴀᴛ",
+      "ᴢɪᴅᴅɪᴅɪʟ",
+      "ʏᴀᴀᴅᴀᴀᴛᴀ",
+      "ᴛᴀᴜʙᴀᴛᴀᴜʙᴀ",
+      "ᴘᴇʜʟᴀᴍᴜʜᴀʙʙᴀᴛ",
+      "ᴡᴀғᴀɪᴍᴛɪʜᴀᴀɴ",
+      "ᴅᴏɴᴏᴋɪᴋᴀʜᴀɴɪ",
+      "ɢᴜʟᴀʙʙʜᴇᴊᴏ",
+      "ᴀᴀɴᴋʜᴇɪɴ",
+      "sʜᴀʏᴀʀʙᴀɴ",
+      "ᴅᴜsʜᴍᴀɴᴅᴏsᴛ",
+      "ᴛᴀɴɢᴋᴀʀɴᴀ",
+      "sᴍɪʟᴇᴄʜᴜʀᴀᴏ",
+      "ᴊᴀᴀɴ",
+      "ǫɪsᴍᴀᴛᴡᴀʟᴀ",
+      "ᴊʜᴏᴏᴛʜᴘʏᴀᴀʀ",
+      "sɪʏᴀᴀɴɪʙᴀᴀᴛ",
+      "ᴍᴏʜᴀʙʙᴀᴛǫᴀʀᴢ",
+      "ɴᴀᴢᴀʀᴜᴛᴀʀᴀᴏ",
+      "ʀᴏᴍᴀɴᴛɪᴄʙᴀᴋᴡᴀᴀs",
+      "ᴀᴀsʜɪǫᴀɴᴀᴀᴡᴀʀᴅ",
+      "ᴍᴏʜᴀʙʙᴀᴛᴛᴇʀɪ",
+      "ᴅɪʟᴋʜᴏʟ",
+      "ɢᴜssᴀᴘʏᴀᴀʀ",
+      "ᴊᴀsᴏᴏs",
+      "ᴛᴀɴɢᴀᴘʜᴀɴᴅᴀ",
+      "ᴍᴜғᴛᴀᴅᴠɪᴄᴇ",
+      "ɴᴀᴋʜʀᴇʙᴀᴀᴢ",
+      "ᴀɴᴏᴋʜᴀᴘʏᴀᴀʀ",
+      "ʙʜᴀᴀɢɢᴀʏᴀ",
+      "ᴋʜᴜsʜɴᴀsᴇᴇʙɪ",
+      "ʀᴏɴᴇᴡᴀʟᴀ",
+      "ᴡᴀǫᴛɢᴜᴢᴀʀɴᴀ",
+      "ᴄʜᴀɴᴅsᴀ",
+      "ᴅᴏsᴛʏᴀᴅɪʟᴅᴀʀ",
+      "ɢᴀʟᴀᴛғᴇʜᴍɪ",
+      "ᴘᴇʀғᴇᴄᴛᴍᴀᴛᴄʜ",
+      "ʀᴀᴀᴢᴋʜᴏʟᴀ",
+      "ᴍᴏʜᴀʙʙᴀᴛᴅᴀʀᴊᴀᴀ",
+      "ᴅᴜᴀ",
+      "ᴋʜᴡᴀᴀʙᴏɴ",
+      "ᴅᴀʀᴇ",
+      "ᴛʀᴜᴛʜ",
+      "sʜᴀʏᴀʀɪ",
+      "ɢᴜʀʙᴀᴛ",
+      "ɢᴀʀɪʙ",
+      "ᴛᴇᴄʜɴᴏʟᴏɢɪᴀ",
+      "ᴍᴏᴛɪᴠᴀᴛᴇ",
+      "ʀᴇᴘᴇᴀᴛ",
+      "ʟᴜʀᴋ",
+      "sʜᴏᴏᴛ",
+      "sʟᴇᴇᴘ",
+      "ᴄʟᴀᴘ",
+      "sʜʀᴜɢ",
+      "sᴛᴀʀᴇ",
+      "ᴡᴀᴠᴇ",
+      "ᴘᴏᴋᴇ",
+      "ᴄᴏɴғᴜsᴇᴅ",
+      "sᴍɪʟᴇ",
+      "ᴘᴇᴄᴋ",
+      "ᴡɪɴᴋ",
+      "sɪᴘ",
+      "ʙʟᴜsʜ",
+      "sᴍᴜɢ",
+      "ᴛɪᴄᴋʟᴇ",
+      "ʏᴇᴇᴛ",
+      "ᴛʜɪɴᴋ",
+      "ʜɪɢʜғɪᴠᴇ",
+      "ғᴇᴇᴅ",
+      "ᴡᴀɢ",
+      "ʙɪᴛᴇ",
+      "ᴛᴇᴇʜᴇᴇ",
+      "sʜᴏᴄᴋᴇᴅ",
+      "ʙʟᴇʜ",
+      "ʙᴏʀᴇᴅ",
+      "ɴᴏᴍ",
+      "ɴʏᴀ",
+      "ʏᴀᴡɴ",
+      "ғᴀᴄᴇᴘᴀʟᴍ",
+      "ᴄᴜᴅᴅʟᴇ",
+      "ᴋɪᴄᴋ",
+      "ʜᴀᴘᴘʏ",
+      "ᴄᴀʀʀʏ",
+      "ʜᴜɢ",
+      "ᴋᴀʙᴇᴅᴏɴ",
+      "ʙᴀᴋᴀ",
+      "ʙᴏɴᴋ",
+      "ᴘᴀᴛ",
+      "ᴀɴɢʀʏ",
+      "sᴘɪɴ",
+      "sʜᴀᴋᴇ",
+      "ʀᴜɴ",
+      "ɴᴏᴅ",
+      "ɴᴏᴘᴇ",
+      "ᴋɪss",
+      "ᴅᴀɴᴄᴇ",
+      "ᴘᴜɴᴄʜ",
+      "ʜᴀɴᴅsʜᴀᴋᴇ",
+      "sʟᴀᴘ",
+      "ᴄʀʏ",
+      "ʟᴀᴘᴘɪʟʟᴏᴡ",
+      "ᴘᴏᴜᴛ",
+      "ʙʟᴏᴡᴋɪss",
+      "ʜᴀɴᴅʜᴏʟᴅ",
+      "sᴀʟᴜᴛᴇ",
+      "ᴛʜᴜᴍʙsᴜᴘ",
+      "ʟᴀᴜɢʜ",
+      "ᴛᴀʙʟᴇғʟɪᴘ",
+      "ᴋɪᴅs",
+      "ᴄɢʀᴛ",
+      "ʀᴏʟʟ",
+      "ᴄᴏɪɴғʟɪᴘ",
+      "ғʟɪᴘ",
+      "ᴘɪᴄᴋ",
+      "sʜᴀᴘᴀʀ",
+      "ʀᴀᴛᴇ",
+      "ᴍᴀᴛʀɪx",
+      "ғᴏʀᴛᴜɴᴇ",
+      "ɢʀᴀᴠɪᴛʏ",
+      "ᴇᴄʜᴏ",
+      "ɢᴀʟᴀxʏ",
+      "ɴɪɴᴊᴀ",
+      "sᴘᴀʀᴋʟᴇ",
+      "ʀɪᴅᴅʟᴇ",
+      "ᴍᴏᴏᴅ",
+      "ᴄᴏᴜɴᴛᴅᴏᴡɴ",
+      "ᴜɴɪǫᴜᴇᴍᴇɴᴜ",
+    ],
+  },
+  {
+    title: "ᴀɪ ᴍᴇɴᴜ",
+    items: [
+      "ɢᴘᴛ",
+      "ɢᴘᴛ4",
+      "ɢᴘᴛ4ᴏ",
+      "ɢᴘᴛ3",
+      "ᴅᴀʟʟᴇ",
+      "ᴅᴇᴇᴘsᴇᴇᴋ",
+      "ᴅᴇᴇᴘsᴇᴇᴋʀ1",
+      "ᴅᴇᴇᴘsᴇᴇᴋᴠ3",
+      "ɢᴇᴍɪɴɪ",
+      "ɢᴇᴍɪɴɪᴘʀᴏ",
+      "ɢᴇᴍᴍᴀ",
+      "ᴘᴀʟᴍ",
+      "ᴄʟᴀᴜᴅᴇ",
+      "ᴄʟᴀᴜᴅᴇ3",
+      "sᴏɴɴᴇᴛ",
+      "ʜᴀɪᴋᴜ",
+      "ʟʟᴀᴍᴀ",
+      "ʟʟᴀᴍᴀ2",
+      "ʟʟᴀᴍᴀ3",
+      "ʟʟᴀᴍᴀ31",
+      "ᴄᴏᴅᴇʟʟᴀᴍᴀ",
+      "ɢʀᴏᴋ",
+      "ɢʀᴏᴋ2",
+      "ᴍɪsᴛʀᴀʟ",
+      "ᴍɪxᴛʀᴀʟ",
+      "ᴄᴏᴅᴇsᴛʀᴀʟ",
+      "ᴄᴏᴘɪʟᴏᴛ",
+      "ᴘʜɪ",
+      "ᴘᴇʀᴘʟᴇxɪᴛʏ",
+      "sᴏɴᴀʀ",
+      "ǫᴡᴇɴ",
+      "ǫᴡᴇɴ2",
+      "ʙʟᴀᴄᴋʙᴏx",
+      "ʏᴏᴜ",
+      "ᴘʜɪɴᴅ",
+      "ᴄᴏʜᴇʀᴇ",
+      "ᴄᴏᴍᴍᴀɴᴅʀ",
+      "ᴊᴀᴍʙᴀ",
+      "ʜᴜɢɢɪɴɢғᴀᴄᴇ",
+      "ғᴀʟᴄᴏɴ",
+      "ᴠɪᴄᴜɴᴀ",
+      "ᴀʟᴘᴀᴄᴀ",
+      "ᴡɪᴢᴀʀᴅʟᴍ",
+      "ᴏᴘᴇɴᴄʜᴀᴛ",
+      "ᴢᴇᴘʜʏʀ",
+      "ᴅᴏʟᴘʜɪɴ",
+      "ɴᴏᴜs",
+      "ᴏᴘᴇɴʜᴇʀᴍᴇs",
+      "ᴏʀᴄᴀ",
+      "sᴛᴀʀʟɪɴɢ",
+      "ʏɪ",
+      "ᴇʀɴɪᴇ",
+      "ɢʟᴍ",
+      "ᴋɪᴍɪ",
+      "ᴅᴏᴜʙᴀᴏ",
+      "ᴍɪɴɪᴍᴀx",
+      "ʙᴀɪᴄʜᴜᴀɴ",
+      "sᴇɴsᴇ",
+      "ʜᴜɴʏᴜᴀɴ",
+      "ᴄᴏᴅᴇʀ",
+      "sᴛᴀʀᴄᴏᴅᴇʀ",
+      "ᴅᴇᴠɪɴ",
+      "ᴍɪᴅᴊᴏᴜʀɴᴇʏ",
+      "ғʟᴜx",
+      "sᴅ",
+      "ʟᴇᴏɴᴀʀᴅᴏ",
+      "ᴇʟᴇᴠᴇɴ",
+      "sᴜɴᴏ",
+      "ᴜᴅɪᴏ",
+      "ᴘᴏᴇ",
+      "ᴄʜᴀʀᴀᴄᴛᴇʀ",
+      "ᴊᴀɪʟʙʀᴇᴀᴋ",
+      "ɴᴀɴᴏ",
+      "ᴀʀᴇɴᴀ",
+      "ᴄʜᴀᴛ",
+      "ᴀɪᴄʜᴀᴛ",
+      "ᴀɪʟɪsᴛ",
+      "ᴀɪ",
+      "ᴀɪᴠɪᴅᴇᴏ",
+      "ᴀɪɪᴍᴀɢᴇ",
+      "ɪᴍᴀɢɪɴᴇ",
+    ],
+  },
+  {
+    title: "ɪsʟᴀᴍɪᴄ ᴍᴇɴᴜ",
+    items: [
+      "ᴀᴅʜᴀɴ",
+      "ɴᴀᴍᴀᴢ_ᴛɪᴍᴇs",
+      "ᴅᴜᴀ_ᴍᴏʀɴɪɴɢ",
+      "ᴅᴜᴀ_ᴇᴠᴇɴɪɴɢ",
+      "ᴅᴜᴀ_sʟᴇᴇᴘ",
+      "ᴅᴜᴀ_ᴡᴀᴋᴇᴜᴘ",
+      "ᴅᴜᴀ_ᴇᴀᴛɪɴɢ",
+      "ᴅᴜᴀ_ᴛʀᴀᴠᴇʟ",
+      "ᴅᴜᴀ_ʀᴀɪɴ",
+      "ᴅᴜᴀ_ᴀɴxɪᴇᴛʏ",
+      "ᴅᴜᴀ_ᴅɪsᴛʀᴇss",
+      "ᴅᴜᴀ_ʜᴀᴊᴀᴛ",
+      "ᴅᴜᴀ_ғᴏʀɢɪᴠᴇɴᴇss",
+      "ᴅᴜᴀ_ʀɪᴢǫ",
+      "ᴅᴜᴀ_ɢᴜɪᴅᴀɴᴄᴇ",
+      "ᴅᴜᴀ_ʜᴇᴀʟᴛʜ",
+      "ᴢɪᴋʀ_ʟᴀ_ʜᴀᴡʟᴀ",
+      "ᴢɪᴋʀ_sᴜʙʜᴀɴᴀʟʟᴀʜɪ_ᴡᴀʙɪʜᴀᴍᴅɪʜɪ",
+      "ᴢɪᴋʀ_sᴜʙʜᴀɴᴀʟʟᴀʜɪʟ_ᴀᴢᴇᴇᴍ",
+      "ᴢɪᴋʀ_1000",
+      "ᴢɪᴋʀ_ᴀsᴛᴀɢʜғɪʀᴜʟʟᴀʜ",
+      "ᴢɪᴋʀ_ᴀʟʜᴀᴍᴅᴜʟɪʟʟᴀʜ",
+      "ᴢɪᴋʀ_sᴜʙʜᴀɴᴀʟʟᴀʜ",
+      "ᴢɪᴋʀ_ᴀʟʟᴀʜᴜᴀᴋʙᴀʀ",
+      "ᴢɪᴋʀ_ʟᴀɪʟᴀʜᴀɪʟʟᴀʟʟᴀʜ",
+      "ᴢɪᴋʀ_ʟᴀʜᴀᴡʟᴀ",
+      "sᴜʀᴀʜ_ғᴀᴛɪʜᴀ",
+      "sᴜʀᴀʜ_ғᴀʟᴀǫ",
+      "sᴜʀᴀʜ_ɴᴀs",
+      "sᴜʀᴀʜ_ᴋᴀғɪʀᴜɴ",
+      "sᴜʀᴀʜ_ᴀsʀ",
+      "sᴜʀᴀʜ_ᴋᴀᴜᴛʜᴀʀ",
+      "ᴀʏᴀᴛᴜʟ_ᴋᴜʀsɪ",
+      "sᴜʀᴀʜ_ʏᴀsᴇᴇɴ",
+      "sᴜʀᴀʜ_ʀᴀʜᴍᴀɴ",
+      "sᴜʀᴀʜ_ᴍᴜʟᴋ",
+      "ʜᴀᴅɪᴛʜ_ɢᴏᴏᴅ_ᴍᴏʀᴀʟs",
+      "ʜᴀᴅɪᴛʜ_ᴄʟᴇᴀɴʟɪɴᴇss",
+      "ʜᴀᴅɪᴛʜ_ᴛʀᴜᴛʜ",
+      "ʜᴀᴅɪᴛʜ_ᴘᴀᴛɪᴇɴᴄᴇ",
+      "ᴅᴀʀᴏᴏᴅ_sʜᴀʀɪғ",
+      "ᴋᴀʟɪᴍᴀ_ᴛᴀʏʏɪʙᴀ",
+      "ɪsʟᴀᴍ_ғᴀᴄᴛ",
+      "ǫᴜʀᴀɴ_ʀᴇᴍɪɴᴅᴇʀ",
+      "ᴘɪʟʟᴀʀs_ɪsʟᴀᴍ",
+      "ᴘɪʟʟᴀʀs_ɪᴍᴀɴ",
+      "ɪsʟᴀᴍɪᴄ_ᴍᴏɴᴛʜs",
+      "ʀᴀᴍᴀᴅᴀɴ_ɪɴғᴏ",
+      "ʜᴀᴊᴊ_ɪɴғᴏ",
+      "ᴡᴜᴅᴜ_sᴛᴇᴘs",
+      "ɴᴀᴍᴀᴢ_sᴛᴇᴘs",
+      "ᴊᴜᴍᴍᴀʜ_ɪɴғᴏ",
+      "ᴇɪᴅ_ɪɴғᴏ",
+      "sʜᴀʙ_ᴇ_ǫᴀᴅʀ",
+      "sʜᴀʙ_ᴇ_ʙᴀʀᴀᴛ",
+      "ᴅᴀʀᴏᴏᴅ_ɴᴀʀɪʏᴀ",
+      "ᴅᴀʀᴏᴏᴅ_sʜᴀᴀғɪ",
+      "ᴅᴀʀᴏᴏᴅ_ᴍᴀʜᴀʙʙᴀᴛ",
+      "ᴅᴀʀᴏᴏᴅ_ɢʜᴀᴜsɪᴀ",
+      "ᴛᴀʜᴀᴊᴊᴜᴅ",
+      "ɪsʜʀᴀǫ",
+      "ᴄʜᴀsᴛ",
+      "ᴀʏᴀᴛ_ᴘʀᴏᴛᴇᴄᴛɪᴏɴ",
+      "ʀᴜǫʏᴀ",
+      "ɪsʟᴀᴍ_ǫᴜɪᴢ",
+      "ǫᴜʀᴀɴ_ɪɴғᴏ",
+      "ᴀᴋʜʟᴀǫ",
+      "ᴘᴀʀᴇɴᴛs_ᴅᴜᴀ",
+      "ɴᴇɪɢʜʙᴏʀ_ʀɪɢʜᴛs",
+      "sᴇʜʀɪ_ᴅᴜᴀ",
+      "ɪғᴛᴀʀ_ᴅᴜᴀ",
+      "ʀᴀᴍᴀᴅᴀɴ_ᴅᴜᴀ",
+      "ʜᴀsʙᴜɴᴀʟʟᴀʜ",
+      "ʙɪsᴍɪʟʟᴀʜ",
+      "ɪɴsʜᴀᴀʟʟᴀʜ",
+      "ᴍᴀsʜᴀᴀʟʟᴀʜ",
+      "ᴀʟʜᴀᴍᴅᴜʟɪʟʟᴀʜ",
+      "sᴜʙʜᴀɴᴀʟʟᴀʜ",
+      "ᴀʟʟᴀʜᴜᴀᴋʙᴀʀ",
+      "ʟᴀɪʟᴀʜᴀɪʟʟᴀʟʟᴀʜ",
+      "ᴀsᴛᴀɢʜғɪʀᴜʟʟᴀʜ",
+      "ɪsʟᴀᴍɪᴄ_ǫᴜᴏᴛᴇ",
+      "ᴘʀᴏᴘʜᴇᴛ_sᴛᴏʀʏ",
+      "sᴀʜᴀʙɪ_sᴛᴏʀʏ",
+      "ᴅᴜᴀ_ᴇxᴀᴍ",
+      "ᴅᴜᴀ_ᴋᴀᴍʏᴀʙɪ",
+      "ᴅᴜᴀ_ᴍᴀʀʀɪᴀɢᴇ",
+      "ᴅᴜᴀ_ᴄʜɪʟᴅʀᴇɴ",
+      "ᴅᴜᴀ_ʜᴇᴀʟᴛʜ_sʜɪғᴀ",
+      "ᴅᴜᴀ_ᴅᴇʙᴛ",
+      "ᴅᴜᴀ_ᴇɴᴇᴍʏ",
+      "ᴅᴜᴀ_ᴍᴀᴊʟɪs",
+      "ᴅᴜᴀ_ᴋʜᴀᴛᴍ",
+      "ᴅᴜᴀ_ɢᴇɴᴇʀᴀʟ",
+      "ᴘʀᴏᴘʜᴇᴛɴᴀᴍᴇs",
+      "ᴀʟʟᴀʜɴᴀᴍᴇs",
+    ],
+  },
+  {
+    title: "ᴀɴɪᴍᴇ ᴍᴇɴᴜ",
+    items: [
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ1",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ2",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ3",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ4",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ5",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ6",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ7",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ8",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ9",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ10",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ11",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ12",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ13",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ14",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ15",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ16",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ17",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ18",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ19",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ20",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ21",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ22",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ23",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ24",
+      "ᴀɴɪᴍᴇᴄᴏᴜᴘʟᴇ25",
+      "ᴀɴɪᴍᴇɢɪʀʟ1",
+      "ᴀɴɪᴍᴇɢɪʀʟ2",
+      "ᴀɴɪᴍᴇɢɪʀʟ3",
+      "ᴀɴɪᴍᴇɢɪʀʟ4",
+      "ᴀɴɪᴍᴇɢɪʀʟ5",
+      "ᴀɴɪᴍᴇɢɪʀʟ6",
+      "ᴀɴɪᴍᴇɢɪʀʟ7",
+      "ᴀɴɪᴍᴇɢɪʀʟ8",
+      "ᴀɴɪᴍᴇɢɪʀʟ9",
+      "ᴀɴɪᴍᴇɢɪʀʟ10",
+      "ᴀɴɪᴍᴇɢɪʀʟ11",
+      "ᴀɴɪᴍᴇɢɪʀʟ12",
+      "ᴀɴɪᴍᴇɢɪʀʟ13",
+      "ᴀɴɪᴍᴇɢɪʀʟ14",
+      "ᴀɴɪᴍᴇɢɪʀʟ15",
+      "ᴀɴɪᴍᴇɢɪʀʟ16",
+      "ᴀɴɪᴍᴇɢɪʀʟ17",
+      "ᴀɴɪᴍᴇɢɪʀʟ18",
+      "ᴀɴɪᴍᴇɢɪʀʟ19",
+      "ᴀɴɪᴍᴇɢɪʀʟ20",
+      "ᴀɴɪᴍᴇɢɪʀʟ21",
+      "ᴀɴɪᴍᴇɢɪʀʟ22",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ1",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ2",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ3",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ4",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ5",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ6",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ7",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ8",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ9",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ10",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ11",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ12",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ13",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ14",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ15",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ16",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ17",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ18",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ19",
+      "ᴀɴɪᴍᴇᴡᴀʟʟᴘᴀᴘᴇʀ20",
+    ],
+  },
+  {
+    title: "ʙᴏʏᴅᴘ ᴍᴇɴᴜ",
+    items: Array.from({ length: 22 }, (_, i) => `ʙᴏʏᴅᴘ${i + 1}`),
+  },
+  {
+    title: "ᴄʜᴀɴɴᴇʟ ᴍᴇɴᴜ",
+    items: ["ᴄᴛᴇsᴛ"],
+  },
+  {
+    title: "ᴄᴏᴜᴘʟᴇᴅᴘ ᴍᴇɴᴜ",
+    items: Array.from({ length: 22 }, (_, i) => `ᴄᴏᴜᴘʟᴇᴅᴘ${i + 1}`),
+  },
+  {
+    title: "sᴏᴜɴᴅ ᴍᴇɴᴜ",
+    items: [
+      "sᴏᴜɴᴅ",
+      ...Array.from({ length: 15 }, (_, i) => `sᴏᴜɴᴅ${i + 2}`),
+    ],
+  },
+  {
+    title: "ɢɪʀʟᴅᴘ ᴍᴇɴᴜ",
+    items: Array.from({ length: 22 }, (_, i) => `ɢɪʀʟᴅᴘ${i + 1}`),
+  },
+  {
+    title: "ʜᴀʏᴀ sᴏɴɢ ᴍᴇɴᴜ",
+    items: [
+      "ʜᴀʏᴀsᴏɴɢ",
+      ...Array.from({ length: 10 }, (_, i) => `ʜᴀʏᴀsᴏɴɢ${i + 1}`),
+      "ʜᴀʏᴀ",
+      ...Array.from({ length: 10 }, (_, i) => `ʜᴀʏᴀ${i + 1}`),
+      "ʜsᴏɴɢ",
+      ...Array.from({ length: 10 }, (_, i) => `ʜsᴏɴɢ${i + 1}`),
+    ],
+  },
+  {
+    title: "ᴡʜᴀᴛsᴀᴘᴘ ᴍᴇɴᴜ",
+    items: ["ᴄɪᴅ"],
+  },
+  {
+    title: "ᴜɴʙᴀɴ ᴍᴇɴᴜ",
+    items: [
+      "ᴜɴʙᴀɴ",
+      ...Array.from({ length: 47 }, (_, i) => `ᴜɴʙᴀɴ${i + 2}`),
+      "ᴜɴʙᴀɴʟɪsᴛ",
+      "ᴜɴʙᴀɴɢᴜɪᴅᴇ",
+    ],
+  },
+];
+
 function buildMainMenu({
   totalUsers = 0,
   activeSessions = countStoredSessions(),
-  serverStatus = "Online",
-  mode = "Public",
+  serverStatus = "ACTIVE",
+  mode = "public",
 }) {
-  return [
-    "👑✨ *SHAHZAD ZAKHMI 007* ✨👑",
-    "بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ",
+  const lines = [
+    config.botName || "Shahzad MD🚩",
     "",
-    "💜 *ZAKHMI XMD BOT* 💜",
-    "🌹 *Welcome To Official Bot Menu* 🌹",
+    "                     *بِسْمِ اللّٰہِ الرَّحْمٰنِ الرَّحِیمِ*",
+    "                    *اِیَّاکَ نَعۡبُدُ وَ اِیَّاکَ نَسۡتَعِیۡنُ* ☝️",
     "",
-    "╭───〔 *BOT STATUS* 〕───╮",
-    "│ 🟢 *Status:* Online",
-    `│ ⏰ *Uptime:* ${formatUptime(Date.now() - startTime)}`,
-    `│ 👥 *Total Users:* ${totalUsers}`,
-    `│ 🔗 *Active Sessions:* ${activeSessions}`,
-    `│ ⚡ *Commands Used:* ${totalCommandsExecuted}`,
-    `│ 🌐 *Server:* ${serverStatus}`,
-    `│ 🔐 *Mode:* ${mode}`,
-    `│ 💎 *Version:* ${config.version || "1.0.0"}`,
-    "╰──────────────────────╯",
+    "━━━〔 ✦sʏsᴛᴇᴍ ɪɴғᴏ✦ 〕━━━",
     "",
-    "🌹 *نام سے نہیں، اپنے انداز سے پہچانے جاتے ہیں*",
-    "👑 *شہزاد زخمی جہاں جائیں، یاد رہ جاتے ہیں۔*",
+    `│ 🤖 ʙᴏᴛ ɴᴀᴍᴇ : ${config.botName || "Shahzad MD🚩"}`,
+    `│ 👤 ᴏᴡɴᴇʀ :  ${config.ownerName || "Shahzad 🚩"}`,
+    `│ ⏱️ ᴜᴘᴛɪᴍᴇ : ${formatUptime(Date.now() - startTime)}`,
+    `│ 📜 ᴄᴍᴅs   : ${totalCommandsExecuted || 989}`,
+    `│ 🌐 ᴍᴏᴅᴇ   : ${mode}`,
+    `│ 💻 ᴘʟᴀᴛғᴏʀᴍ: ${os.platform() === "linux" ? "Linux" : os.platform()}`,
+    `│ 🖥️ ʀᴀᴍ    : ${formatRamUsage()}`,
+    `│🟢 sᴛᴀᴛᴜs : ${serverStatus}`,
     "",
-    "📢 *Official Channel:*",
-    config.officialChannelUrl || "",
-  ].join("\n");
+    "──────────────",
+  ];
+
+  for (const section of MENU_SECTIONS) {
+    lines.push("");
+    lines.push(` ━━━〔 ✦ ${section.title} ✦ 〕━━━`);
+    lines.push("");
+    for (const cmd of section.items) {
+      lines.push(`│  •  ${cmd}`);
+    }
+    lines.push("");
+    lines.push("─────────────");
+  }
+
+  lines.push("");
+  lines.push("> *✨ ᴘᴏᴡᴇʀᴇᴅ ʙʏ Shahzad Zahkmi✨*");
+
+  return lines.join("\n");
 }
 
 function parseCommand(rawText, prefix = config.prefix || ".") {
@@ -90,11 +1029,20 @@ function getCommandReactionEmoji(command = "") {
   const cmd = String(command || "").toLowerCase();
   if (cmd === "menu" || cmd === "m") return "👑";
   if (cmd === "ping") return "⚡";
-  if (cmd === "me") return "👤";
+  if (cmd === "me" || cmd === "mee" || cmd === "owner") return "👤";
   if (cmd === "mode" || cmd === "public" || cmd === "private") return "🔐";
-  if (cmd === "toggle" || cmd === "toggles" || cmd === "on" || cmd === "off") return "🎛️";
+  if (
+    cmd === "toggle" ||
+    cmd === "toggles" ||
+    cmd === "on" ||
+    cmd === "off" ||
+    cmd === "settings"
+  ) {
+    return "🎛️";
+  }
   if (
     cmd === "ban" ||
+    cmd === "unban" ||
     cmd === "kick" ||
     cmd === "warn" ||
     cmd === "mute" ||
@@ -102,7 +1050,10 @@ function getCommandReactionEmoji(command = "") {
     cmd === "promote" ||
     cmd === "demote" ||
     cmd === "del" ||
-    cmd === "delete"
+    cmd === "delete" ||
+    cmd === "gcban" ||
+    cmd === "block" ||
+    cmd === "unblock"
   ) {
     return "🛡️";
   }
@@ -166,7 +1117,7 @@ async function handleIncomingMessage({
       handled: true,
       type: "text",
       reactionEmoji,
-      text: `⚡ *${config.botName || "ZakhmiXMD"}* is active and running.`,
+      text: `⚡ *${config.botName || "Shahzad MD🚩"}* is active and running.`,
       to: chatId,
     };
   }
@@ -179,7 +1130,11 @@ async function handleIncomingMessage({
       senderId,
     });
     if (meRes) {
-      return { ...meRes, handled: true, reactionEmoji: meRes.reactionEmoji || reactionEmoji };
+      return {
+        ...meRes,
+        handled: true,
+        reactionEmoji: meRes.reactionEmoji || reactionEmoji,
+      };
     }
   }
 
@@ -191,7 +1146,10 @@ async function handleIncomingMessage({
     userSettings,
   });
   if (modeRes && modeRes.handled) {
-    return { ...modeRes, reactionEmoji: modeRes.reactionEmoji || reactionEmoji };
+    return {
+      ...modeRes,
+      reactionEmoji: modeRes.reactionEmoji || reactionEmoji,
+    };
   }
 
   const toggleRes = await runCommandHandler(togglesCmd, {
@@ -201,7 +1159,10 @@ async function handleIncomingMessage({
     senderId,
   });
   if (toggleRes && toggleRes.handled) {
-    return { ...toggleRes, reactionEmoji: toggleRes.reactionEmoji || reactionEmoji };
+    return {
+      ...toggleRes,
+      reactionEmoji: toggleRes.reactionEmoji || reactionEmoji,
+    };
   }
 
   const modRes = await runCommandHandler(moderationCmd, {
@@ -216,7 +1177,10 @@ async function handleIncomingMessage({
     modSettings,
   });
   if (modRes && modRes.handled) {
-    return { ...modRes, reactionEmoji: modRes.reactionEmoji || reactionEmoji };
+    return {
+      ...modRes,
+      reactionEmoji: modRes.reactionEmoji || reactionEmoji,
+    };
   }
 
   return {
@@ -247,20 +1211,31 @@ function normalizeJidUser(jid = "") {
 }
 
 function buildForwardContextInfo(result = {}) {
+  const targetUrl =
+    result.channelUrl ||
+    config.officialChannelUrl ||
+    "https://whatsapp.com";
+
   const info = {
     isForwarded: true,
     forwardingScore: 999,
-  };
-  if (result.channelUrl || config.officialChannelUrl) {
-    info.externalAdReply = {
-      title: config.botName || "ZakhmiXMD",
-      body: "Shahzad Zakhmi 007 • Official Bot",
+    externalAdReply: {
+      title: config.botName || "Shahzad MD🚩",
+      body: config.ownerName || "Shahzad Zakhmi 007",
       mediaType: 1,
-      thumbnailUrl: result.imageUrl || config.officialDpUrl || "",
-      sourceUrl: result.channelUrl || config.officialChannelUrl || "",
-      renderLargerThumbnail: true,
+      sourceUrl: targetUrl,
+      renderLargerThumbnail: false,
+    },
+  };
+
+  if (result.channelJid || config.channelJid) {
+    info.forwardedNewsletterMessageInfo = {
+      newsletterJid: result.channelJid || config.channelJid,
+      newsletterName: config.botName || "Shahzad MD🚩",
+      serverMessageId: 1,
     };
   }
+
   return info;
 }
 
@@ -276,10 +1251,10 @@ async function sendBotActiveNotice(sock, cleanNumber) {
 
   const activeText = [
     "🟢 *ZAKHMI XMD BOT ACTIVE*",
-    "بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ",
+    "بِسْمِ اللّٰہِ الرَّحْمٰنِ الرَّحِیمِ",
     "",
     `• *Number:* +${cleanNumber}`,
-    `• *Version:* ${config.version || "1.0.0"}`,
+    `• *Version:* ${config.version || "007 V1.0"}`,
     "• *Status:* Connected & Active",
     "",
     "اب آپ اپنے نمبر، کسی بھی چیٹ یا گروپ میں کمانڈ استعمال کر سکتے ہیں۔",
@@ -317,7 +1292,6 @@ async function attachMessageListener(sock, cleanNumber) {
     for (const msg of messages) {
       try {
         if (!msg?.message || !msg?.key) continue;
-        // اپنے ہی بوٹ کے بھیجے ہوئے جوابات پر لُوپ روکنے کے لیے
         if (msg.message.reactionMessage) continue;
 
         const chatId = msg.key.remoteJid;
@@ -369,7 +1343,6 @@ async function attachMessageListener(sock, cleanNumber) {
 
         if (!result || !result.handled) continue;
 
-        // کمانڈ والے میسج پر ایموجی ری ایکٹ لگائیں
         if (result.reactionEmoji) {
           try {
             await sock.sendMessage(chatId, {
@@ -398,7 +1371,7 @@ async function attachMessageListener(sock, cleanNumber) {
             );
             continue;
           } catch {
-            // اگر تصویر نہ آئے تو متن فارورڈ اسٹائل کے ساتھ بھیج دیں
+            // fallback to text if image fails
           }
         }
 
@@ -420,7 +1393,6 @@ async function attachMessageListener(sock, cleanNumber) {
   });
 }
 
-// ہر صارف کے نمبر کے لیے الگ WhatsApp / Baileys ساکٹ اور پیرنگ کوڈ
 async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}) {
   const cleanNumber = String(phoneNumber || "").replace(/[^0-9]/g, "");
   if (!cleanNumber || cleanNumber.length < 8) {
@@ -556,8 +1528,8 @@ function createWebServer() {
   app.get("/health", (req, res) => {
     res.status(200).json({
       status: "ok",
-      bot: config.botName || "ZakhmiXMD",
-      version: config.version || "1.0.0",
+      bot: config.botName || "Shahzad MD🚩",
+      version: config.version || "007 V1.0",
       activeSessions: countStoredSessions(),
       uptime: formatUptime(Date.now() - startTime),
     });
@@ -636,42 +1608,15 @@ function createWebServer() {
       overflow-x: hidden;
     }
 
-    .glow {
-      position: fixed;
-      border-radius: 50%;
-      filter: blur(80px);
-      pointer-events: none;
-      z-index: 0;
-    }
-
-    .glow-a {
-      width: 240px;
-      height: 240px;
-      background: rgba(124, 58, 237, 0.26);
-      top: -50px;
-      right: -50px;
-    }
-
-    .glow-b {
-      width: 250px;
-      height: 250px;
-      background: rgba(6, 182, 212, 0.22);
-      bottom: -60px;
-      left: -50px;
-    }
-
     .frame {
-      position: relative;
-      z-index: 1;
       width: 100%;
       max-width: 440px;
       background: var(--glass);
       backdrop-filter: blur(22px);
-      -webkit-backdrop-filter: blur(22px);
       border: 1px solid var(--line);
       border-radius: 28px;
       padding: 26px 22px;
-      box-shadow: 0 25px 75px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      box-shadow: 0 25px 75px rgba(0, 0, 0, 0.65);
     }
 
     .header-top {
@@ -756,7 +1701,7 @@ function createWebServer() {
       margin-top: 2px;
     }
 
-    .input-wrap label {
+    label {
       display: block;
       font-size: 13px;
       font-weight: 700;
@@ -771,19 +1716,12 @@ function createWebServer() {
       padding: 15px 16px;
       font-size: 16px;
       font-weight: 700;
-      letter-spacing: 1px;
       color: #fff;
       background: rgba(6, 10, 22, 0.88);
       border: 1px solid rgba(148, 163, 184, 0.22);
       border-radius: 16px;
       outline: none;
       margin-bottom: 15px;
-      transition: border-color 0.2s, box-shadow 0.2s;
-    }
-
-    input[type="tel"]:focus {
-      border-color: #22d3ee;
-      box-shadow: 0 0 0 4px rgba(34, 211, 238, 0.15);
     }
 
     .submit-btn {
@@ -797,11 +1735,8 @@ function createWebServer() {
       color: #fff;
       background: linear-gradient(135deg, var(--v1), var(--v2));
       cursor: pointer;
-      box-shadow: 0 14px 32px rgba(124, 58, 237, 0.35);
-      transition: transform 0.15s ease, opacity 0.2s ease;
     }
 
-    .submit-btn:active { transform: scale(0.98); }
     .submit-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
     .feedback {
@@ -848,35 +1783,21 @@ function createWebServer() {
       font-weight: 700;
       cursor: pointer;
     }
-
-    .steps {
-      margin-top: 20px;
-      padding-top: 16px;
-      border-top: 1px solid rgba(255, 255, 255, 0.09);
-      font-size: 12.5px;
-      line-height: 2.1;
-      color: var(--muted);
-    }
-
-    .steps b { color: #e2e8f0; }
   </style>
 </head>
 <body>
-  <div class="glow glow-a"></div>
-  <div class="glow glow-b"></div>
-
   <main class="frame">
     <div class="header-top">
       <div class="chip">
         <span class="dot"></span>
         <span>ZakhmiXMD • Public</span>
       </div>
-      <div class="ver-tag">v${config.version || "1.0.0"}</div>
+      <div class="ver-tag">v${config.version || "007 V1.0"}</div>
     </div>
 
     <div class="title">پبلک پیرنگ پورٹل</div>
     <p class="desc">
-      کوئی بھی صارف اپنا واٹس ایپ نمبر درج کر کے اپنا الگ سیشن اور پیرنگ کوڈ حاصل کر سکتا ہے۔
+      اپنا واٹس ایپ نمبر ملک کے کوڈ کے ساتھ لکھیں اور پیرنگ کوڈ حاصل کریں۔
     </p>
 
     <div class="meta-row">
@@ -890,7 +1811,7 @@ function createWebServer() {
       </div>
     </div>
 
-    <form id="pairForm" class="input-wrap">
+    <form id="pairForm">
       <label for="phone">واٹس ایپ نمبر (مثال: 923001234567)</label>
       <input id="phone" type="tel" placeholder="923001234567" required />
       <button id="submitBtn" class="submit-btn" type="submit">پیرنگ کوڈ بنائیں</button>
@@ -902,12 +1823,6 @@ function createWebServer() {
       <div style="font-size: 12.5px; color: var(--muted);">آپ کا پیرنگ کوڈ</div>
       <div id="codeDigits" class="code-digits">---- ----</div>
       <button id="copyBtn" class="copy-action" type="button">کوڈ کاپی کریں</button>
-    </div>
-
-    <div class="steps">
-      <div><b>1.</b> ملک کے کوڈ کے ساتھ نمبر درج کریں (بغیر + کے)۔</div>
-      <div><b>2.</b> واٹس ایپ میں <b>Linked Devices &gt; Link with phone number</b> کھولیں۔</div>
-      <div><b>3.</b> کوڈ لگائیں—ہر یوزر کا سیشن الگ محفوظ رہے گا۔</div>
     </div>
   </main>
 
@@ -975,7 +1890,7 @@ function createWebServer() {
 if (require.main === module) {
   const PORT = process.env.PORT || 8080;
   const app = createWebServer();
-  console.log(`${config.botName} (${config.version}) initialized.`);
+  console.log(`${config.botName || "Shahzad MD🚩"} (${config.version || "007 V1.0"}) initialized.`);
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server listening on port ${PORT}`);
     restoreSavedSessions();
