@@ -1,0 +1,15 @@
+{
+  "name": "shahzad-zakhmi-007-bot",
+  "version": "0.7.1",
+  "description": "Shahzad Zakhmi 007 — Ultimate MD Bot Backend",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "pg": "^8.13.1",
+    "redis": "^4.7.0"
+  }
+}
