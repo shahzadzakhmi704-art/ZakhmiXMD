@@ -467,6 +467,117 @@ function createWebServer() {
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
 
+  app.get("/", (req, res) => {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shahzad Zakhmi 007 — WhatsApp Pairing</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Arial, sans-serif;
+      background: #0b1020;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: #131b33;
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 18px;
+      padding: 24px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+    }
+    h1 { margin: 0 0 6px; font-size: 20px; }
+    p { margin: 0 0 18px; color: #94a3b8; font-size: 13px; }
+    input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(255,255,255,0.16);
+      background: #0b1020;
+      color: #fff;
+      font-size: 15px;
+      margin-bottom: 12px;
+    }
+    button {
+      width: 100%;
+      padding: 12px;
+      border: 0;
+      border-radius: 10px;
+      background: #2563eb;
+      color: #fff;
+      font-weight: bold;
+      font-size: 15px;
+      cursor: pointer;
+    }
+    .result {
+      margin-top: 16px;
+      padding: 12px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.9);
+      font-size: 14px;
+      word-break: break-word;
+    }
+    .code {
+      font-size: 22px;
+      font-weight: bold;
+      letter-spacing: 3px;
+      color: #38bdf8;
+      margin-top: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Shahzad Zakhmi 007</h1>
+    <p>Enter WhatsApp number with country code (e.g. 923001234567)</p>
+    <input id="phone" type="tel" placeholder="923001234567" />
+    <button id="btn" onclick="pairNow()">Generate Pairing Code</button>
+    <div id="out" class="result" style="display:none;"></div>
+  </div>
+  <script>
+    async function pairNow() {
+      const phone = document.getElementById("phone").value.trim();
+      const out = document.getElementById("out");
+      const btn = document.getElementById("btn");
+      out.style.display = "block";
+      out.innerHTML = "Requesting pairing code...";
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/pair", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone, phoneNumber: phone })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          out.innerHTML = "Error: " + (data.message || data.error || "Failed");
+        } else if (data.alreadyLinked) {
+          out.innerHTML = "Status: Already connected!";
+        } else {
+          out.innerHTML = "Pairing Code:<div class='code'>" + (data.code || data.pairingCode) + "</div>";
+        }
+      } catch (e) {
+        out.innerHTML = "Network error: " + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>`);
+  });
+
   app.get("/health", (req, res) => {
     const st = store.getState();
     res.status(200).json({
