@@ -1,4 +1,8 @@
 const config = require("./config");
+const { handleMeCommand } = require("./commands/me");
+const { handleToggleCommand } = require("./commands/toggles");
+const { handleModeCommand } = require("./commands/mode");
+const { handleModerationCommand } = require("./commands/moderation");
 
 const startTime = Date.now();
 let totalCommandsExecuted = 0;
@@ -59,7 +63,18 @@ function parseCommand(rawText, prefix = config.prefix) {
   return { command, args, raw: trimmed };
 }
 
-async function handleIncomingMessage({ text, senderId, chatId, isGroup, stats = {} }) {
+async function handleIncomingMessage({
+  text,
+  senderId,
+  chatId,
+  isGroup = false,
+  isOwner = false,
+  isAdmin = false,
+  groupMeta = {},
+  stats = {},
+  userSettings = {},
+  modSettings = {},
+}) {
   const parsed = parseCommand(text, config.prefix);
   if (!parsed) {
     return { handled: false };
@@ -68,14 +83,13 @@ async function handleIncomingMessage({ text, senderId, chatId, isGroup, stats = 
   totalCommandsExecuted += 1;
 
   if (parsed.command === "menu" || parsed.command === "m") {
-    const menuText = buildMainMenu(stats);
     return {
       handled: true,
       type: "menu",
       imageUrl: config.officialDpUrl,
       channelJid: config.channelJid,
       channelUrl: config.officialChannelUrl,
-      text: menuText,
+      text: buildMainMenu(stats),
       to: chatId,
       senderId,
       isGroup,
@@ -91,17 +105,55 @@ async function handleIncomingMessage({ text, senderId, chatId, isGroup, stats = 
     };
   }
 
+  if (parsed.command === "me") {
+    return handleMeCommand({
+      args: parsed.args,
+      userSettings,
+      chatId,
+      senderId,
+    });
+  }
+
+  const modeRes = await handleModeCommand({
+    command: parsed.command,
+    args: parsed.args,
+    chatId,
+    senderId,
+    userSettings,
+  });
+  if (modeRes && modeRes.handled) return modeRes;
+
+  const toggleRes = await handleToggleCommand({
+    command: parsed.command,
+    args: parsed.args,
+    chatId,
+    senderId,
+  });
+  if (toggleRes && toggleRes.handled) return toggleRes;
+
+  const modRes = await handleModerationCommand({
+    command: parsed.command,
+    args: parsed.args,
+    chatId,
+    senderId,
+    isGroup,
+    isOwner,
+    isAdmin,
+    groupMeta,
+    modSettings,
+  });
+  if (modRes && modRes.handled) return modRes;
+
   return {
     handled: true,
     type: "text",
-    text: `⚙️ Command "${config.prefix}${parsed.command}" received. Handler module will be connected in the next steps.`,
+    text: `⚙️ کمانڈ "${config.prefix}${parsed.command}" موصول ہوئی۔ اگلے مرحلے میں اس کا ہینڈلر بھی شامل کر دیا جائے گا۔`,
     to: chatId,
   };
 }
 
 if (require.main === module) {
   console.log(`${config.botName} (${config.version}) initialized.`);
-  console.log(`Owner: ${config.ownerName} | Prefix: ${config.prefix} | DP: ${config.officialDpUrl}`);
 }
 
 module.exports = {
