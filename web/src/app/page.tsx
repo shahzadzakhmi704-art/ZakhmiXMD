@@ -6,6 +6,8 @@ const DP_URL =
   "https://raw.githubusercontent.com/shahzadzakhmi704-art/EMMYHENZ-V1/refs/heads/main/file_0000000059b481fabc23573e8a45dfd1.png";
 const CHANNEL_URL = "https://whatsapp.com/channel/0029VbEKCPj0gcfIJkc5XE3Z";
 const GITHUB_URL = "https://github.com/shahzadzakhmi704-art/ZakhmiXMD";
+const BOT_API_URL = (process.env.NEXT_PUBLIC_BOT_API_URL || "").trim().replace(/\/+$/, "");
+const PAIR_API_KEY = (process.env.NEXT_PUBLIC_PAIR_API_KEY || "").trim();
 
 const FEATURES = [
   { name: "Ultimate Work", status: "Active" },
@@ -33,44 +35,28 @@ const GUIDE_STEPS = [
   {
     step: "1",
     title: "Select Server & Number",
-    desc: "Choose Server 1 to Server 50 and enter your WhatsApp number with country code.",
+    desc: "Choose Server 1 to Server 50 and enter your WhatsApp phone number including country code.",
     sample: "923001234567",
   },
   {
     step: "2",
-    title: "Generate Pair Code",
-    desc: "Tap Generate Pair Code to generate a code and copy it.",
-    sample: "Generate Pair Code",
+    title: "Request Real Pairing Code",
+    desc: "Tap Pair to send an authenticated request to your persistent Node.js bot backend.",
+    sample: "/api/pair",
   },
   {
     step: "3",
-    title: "Bot Menu Command",
-    desc: "Use .menu or .m in chat to view bot commands.",
-    sample: ".menu",
+    title: "Link on WhatsApp",
+    desc: "Open WhatsApp -> Linked Devices -> Link a Device -> Link with phone number instead.",
+    sample: "Linked Devices",
   },
   {
     step: "4",
-    title: "Poetry & Media Commands",
-    desc: "Use .me, .play, .vv, or .tiktok in chat.",
-    sample: ".me",
+    title: "Use Bot Commands",
+    desc: "Once linked, send commands such as .menu or .me in WhatsApp.",
+    sample: ".menu",
   },
 ];
-
-function buildCode(digits: string, serverLabel: string) {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const combined = `${digits}-${serverLabel}-${Date.now().toString().slice(-3)}`;
-  let hash = 17;
-  for (let i = 0; i < combined.length; i++) {
-    hash = (hash * 31 + combined.charCodeAt(i)) % 1000003;
-  }
-  let left = "";
-  let right = "";
-  for (let i = 0; i < 4; i++) {
-    left += alphabet[(hash + i * 7 + digits.length) % alphabet.length];
-    right += alphabet[(hash + i * 13 + i * i) % alphabet.length];
-  }
-  return `${left}-${right}`;
-}
 
 export default function DashboardPage() {
   const [showIntro, setShowIntro] = useState(true);
@@ -78,33 +64,90 @@ export default function DashboardPage() {
   const [editingName, setEditingName] = useState(false);
   const [selectedServer, setSelectedServer] = useState("Server 1");
   const [phone, setPhone] = useState("");
-  const [loadingPair, setLoadingPair] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(false);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
-  const [pairNotice, setPairNotice] = useState(
-    "Enter your WhatsApp number with country code and tap Generate Pair Code."
-  );
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [rating, setRating] = useState(5);
   const [reviewer, setReviewer] = useState("");
   const [reviewText, setReviewText] = useState("");
   const [reviews, setReviews] = useState<Array<{ name: string; rating: number; comment: string }>>([]);
 
-  const handleGenerateCode = (e: React.FormEvent) => {
+  const normalizePhone = (input: string) => input.replace(/[^0-9]/g, "");
+
+  const handlePairSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = phone.replace(/[^0-9]/g, "");
-    if (clean.length < 8) {
-      setPairingCode(null);
-      setPairNotice("Please enter a valid number with country code (e.g. 923001234567).");
+    if (isConnecting) return;
+
+    const normalizedPhone = normalizePhone(phone);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setPairingCode(null);
+
+    if (normalizedPhone.length < 8 || normalizedPhone.length > 15) {
+      setErrorMessage("Enter a valid WhatsApp number with country code (8 to 15 digits, e.g. 923001234567).");
       return;
     }
 
-    setLoadingPair(true);
-    const code = buildCode(clean, selectedServer);
-    setPairingCode(code);
-    setPairNotice(
-      `Code ${code} ready for +${clean} on ${selectedServer}. (Live WhatsApp device linking requires a connected Node.js WhatsApp socket backend.)`
-    );
-    setLoadingPair(false);
+    if (!BOT_API_URL) {
+      setErrorMessage(
+        "Backend URL is not configured. Set NEXT_PUBLIC_BOT_API_URL to your live Node.js bot server and redeploy."
+      );
+      return;
+    }
+
+    setIsConnecting(true);
+
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (PAIR_API_KEY) {
+        headers["x-api-key"] = PAIR_API_KEY;
+      }
+
+      const response = await fetch(`${BOT_API_URL}/api/pair`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          phoneNumber: normalizedPhone,
+          server: selectedServer,
+        }),
+      });
+
+      const payload = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        setErrorMessage(
+          payload?.error || payload?.message || `Pairing failed with status ${response.status}.`
+        );
+        return;
+      }
+
+      const realCode = typeof payload?.pairingCode === "string" ? payload.pairingCode.trim() : "";
+
+      if (payload?.alreadyLinked) {
+        setStatusMessage(payload?.message || "This WhatsApp session is already linked.");
+        return;
+      }
+
+      if (!realCode) {
+        setErrorMessage(
+          payload?.error || "Backend did not return a pairing code. Check backend logs and WhatsApp status."
+        );
+        return;
+      }
+
+      setPairingCode(realCode);
+      setStatusMessage(`Pairing code received for +${normalizedPhone} (${selectedServer}).`);
+    } catch {
+      setErrorMessage(
+        "Unable to reach the bot backend server. Verify that the Node.js service is online and allows requests from this domain."
+      );
+    } finally {
+      setIsConnecting(false);
+    }
   };
 
   const handleCopy = (val: string) => {
@@ -210,7 +253,7 @@ export default function DashboardPage() {
             />
             <div>
               <div style={{ fontWeight: 800, fontSize: 15 }}>SHAHZAD MD</div>
-              <div style={{ fontSize: 11, color: "#6ee7b7" }}>AI Assistant &amp; Vercel Gateway</div>
+              <div style={{ fontSize: 11, color: "#6ee7b7" }}>AI Assistant &amp; Bot Gateway</div>
             </div>
           </div>
           <a
@@ -323,6 +366,7 @@ export default function DashboardPage() {
             <select
               value={selectedServer}
               onChange={(e) => setSelectedServer(e.target.value)}
+              disabled={isConnecting}
               style={{
                 padding: "6px 10px",
                 borderRadius: 8,
@@ -339,15 +383,16 @@ export default function DashboardPage() {
             </select>
           </div>
 
-          <form onSubmit={handleGenerateCode} style={{ textAlign: "left" }}>
+          <form onSubmit={handlePairSubmit} style={{ textAlign: "left" }}>
             <label style={{ display: "block", fontSize: 13, marginBottom: 6, color: "#d1fae5" }}>
-              WhatsApp Number
+              WhatsApp Number (with country code)
             </label>
             <input
               type="text"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="923001234567"
+              disabled={isConnecting}
               style={{
                 width: "100%",
                 boxSizing: "border-box",
@@ -363,7 +408,7 @@ export default function DashboardPage() {
 
             <button
               type="submit"
-              disabled={loadingPair}
+              disabled={isConnecting}
               style={{
                 width: "100%",
                 padding: "12px 16px",
@@ -373,10 +418,11 @@ export default function DashboardPage() {
                 color: "#05140c",
                 fontWeight: 800,
                 fontSize: 15,
-                cursor: "pointer",
+                cursor: isConnecting ? "not-allowed" : "pointer",
+                opacity: isConnecting ? 0.8 : 1,
               }}
             >
-              {loadingPair ? "Generating..." : "Generate Pair Code"}
+              {isConnecting ? "Connecting..." : "Pair"}
             </button>
           </form>
 
@@ -389,7 +435,9 @@ export default function DashboardPage() {
               border: "1px dashed #25573c",
             }}
           >
-            {pairingCode ? (
+            {isConnecting ? (
+              <div style={{ color: "#6ee7b7", fontSize: 14, fontWeight: 700 }}>Connecting...</div>
+            ) : pairingCode ? (
               <div>
                 <div style={{ fontSize: 12, color: "#6ee7b7" }}>Pairing Code</div>
                 <div
@@ -418,13 +466,47 @@ export default function DashboardPage() {
                 >
                   {copiedText === pairingCode ? "Copied!" : "Copy Code"}
                 </button>
+                <p
+                  style={{
+                    fontSize: 12,
+                    color: "#d1fae5",
+                    marginTop: 10,
+                    marginBottom: 0,
+                  }}
+                >
+                  WhatsApp → Linked Devices → Link a Device → Link with phone number instead.
+                </p>
               </div>
             ) : (
-              <div style={{ color: "#9ca3af", fontSize: 13 }}>Your pairing code will appear here</div>
+              <div style={{ color: "#9ca3af", fontSize: 13 }}>
+                Enter a number and tap Pair to request a pairing code from the backend.
+              </div>
             )}
           </div>
 
-          <p style={{ fontSize: 12, color: "#a7f3d0", marginTop: 10, marginBottom: 0 }}>{pairNotice}</p>
+          {errorMessage && (
+            <p
+              role="alert"
+              style={{
+                fontSize: 12,
+                color: "#fca5a5",
+                backgroundColor: "rgba(127, 29, 29, 0.35)",
+                border: "1px solid #ef4444",
+                borderRadius: 10,
+                padding: 10,
+                marginTop: 10,
+                marginBottom: 0,
+              }}
+            >
+              {errorMessage}
+            </p>
+          )}
+
+          {!errorMessage && statusMessage && (
+            <p style={{ fontSize: 12, color: "#a7f3d0", marginTop: 10, marginBottom: 0 }}>
+              {statusMessage}
+            </p>
+          )}
 
           <a
             href={CHANNEL_URL}
