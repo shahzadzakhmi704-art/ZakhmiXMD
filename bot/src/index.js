@@ -11,6 +11,23 @@ const { handleModerationCommand } = require("./commands/moderation");
 const startTime = Date.now();
 let totalCommandsExecuted = 0;
 
+// ہر نمبر کے لیے فعال ساکٹس کا میپ تاکہ ایک دوسرے سے نہ ٹکرائیں
+const activeSockets = new Map();
+
+const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
+fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
+
+function countStoredSessions() {
+  try {
+    if (!fs.existsSync(SESSIONS_ROOT)) return 0;
+    return fs
+      .readdirSync(SESSIONS_ROOT, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory()).length;
+  } catch {
+    return 0;
+  }
+}
+
 function formatUptime(ms) {
   const totalSeconds = Math.floor(ms / 1000);
   const days = Math.floor(totalSeconds / 86400);
@@ -22,9 +39,9 @@ function formatUptime(ms) {
 
 function buildMainMenu({
   totalUsers = 0,
-  activeSessions = 0,
+  activeSessions = countStoredSessions(),
   serverStatus = "Online",
-  mode = config.defaultMode,
+  mode = "Public",
 }) {
   return [
     "⚡ *ZAKHMI XMD* ⚡",
@@ -84,7 +101,10 @@ async function handleIncomingMessage({
       imageUrl: config.officialDpUrl,
       channelJid: config.channelJid,
       channelUrl: config.officialChannelUrl,
-      text: buildMainMenu(stats),
+      text: buildMainMenu({
+        ...stats,
+        activeSessions: countStoredSessions(),
+      }),
       to: chatId,
       senderId,
       isGroup,
@@ -147,8 +167,8 @@ async function handleIncomingMessage({
   };
 }
 
-// اصل WhatsApp / Baileys پیرنگ کوڈ فنکشن
-async function requestRealWhatsAppPairingCode(phoneNumber) {
+// ہر صارف کے نمبر کے لیے الگ WhatsApp / Baileys ساکٹ اور پیرنگ کوڈ
+async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}) {
   const cleanNumber = String(phoneNumber || "").replace(/[^0-9]/g, "");
   if (!cleanNumber || cleanNumber.length < 8) {
     throw new Error("ملک کے کوڈ کے ساتھ درست واٹس ایپ نمبر لکھیں (مثلاً 923001234567)۔");
@@ -164,9 +184,25 @@ async function requestRealWhatsAppPairingCode(phoneNumber) {
   }
 
   const makeWASocket = baileys.default || baileys.makeWASocket;
-  const { useMultiFileAuthState, fetchLatestBaileysVersion } = baileys;
+  const {
+    useMultiFileAuthState,
+    fetchLatestBaileysVersion,
+    DisconnectReason,
+  } = baileys;
 
-  const sessionDir = path.join(process.cwd(), "sessions", cleanNumber);
+  // پرانا کھلا ساکٹ ہو تو صاف بند کر کے نیا ساکٹ بنائیں تاکہ تصادم نہ ہو
+  const existingSock = activeSockets.get(cleanNumber);
+  if (existingSock) {
+    try {
+      existingSock.ev.removeAllListeners();
+      existingSock.end(undefined);
+    } catch {
+      // ignore cleanup error
+    }
+    activeSockets.delete(cleanNumber);
+  }
+
+  const sessionDir = path.join(SESSIONS_ROOT, cleanNumber);
   fs.mkdirSync(sessionDir, { recursive: true });
 
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
@@ -176,24 +212,81 @@ async function requestRealWhatsAppPairingCode(phoneNumber) {
     version,
     auth: state,
     printQRInTerminal: false,
-    browser: ["ZakhmiXMD", "Chrome", "1.0.0"],
+    browser: ["Ubuntu", "Chrome", "20.0.04"],
   });
+
+  activeSockets.set(cleanNumber, sock);
 
   sock.ev.on("creds.update", saveCreds);
 
-  // تھوڑا انتظار تاکہ ساکٹ تیار ہو جائے
-  await new Promise((resolve) => setTimeout(resolve, 1500));
+  sock.ev.on("connection.update", async (update) => {
+    const { connection, lastDisconnect } = update || {};
+    if (connection === "open") {
+      console.log(`[ZakhmiXMD] WhatsApp linked & online for ${cleanNumber}`);
+    } else if (connection === "close") {
+      const statusCode =
+        lastDisconnect?.error?.output?.statusCode ||
+        lastDisconnect?.error?.statusCode;
+      const shouldReconnect = statusCode !== DisconnectReason?.loggedOut;
+
+      activeSockets.delete(cleanNumber);
+
+      if (shouldReconnect && sock.authState?.creds?.registered) {
+        console.log(`[ZakhmiXMD] Reconnecting session for ${cleanNumber}...`);
+        startOrPairWhatsAppSession(cleanNumber, { wantCode: false }).catch((err) => {
+          console.error(`[ZakhmiXMD] Reconnect failed for ${cleanNumber}:`, err.message);
+        });
+      } else if (statusCode === DisconnectReason?.loggedOut) {
+        console.log(`[ZakhmiXMD] Session logged out for ${cleanNumber}`);
+      }
+    }
+  });
 
   if (sock.authState?.creds?.registered) {
     return "ALREADY_CONNECTED";
   }
 
+  if (!wantCode) {
+    return "STARTED";
+  }
+
+  // ساکٹ تیار ہونے کے لیے مختصر وقفہ
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+
   const rawCode = await sock.requestPairingCode(cleanNumber);
-  const formatted = String(rawCode || "").trim();
+  const formatted = String(rawCode || "")
+    .replace(/[^A-Z0-9]/gi, "")
+    .toUpperCase();
+
   if (!formatted) {
     throw new Error("واٹس ایپ سرور سے پیرنگ کوڈ نہیں مل سکا۔ دوبارہ کوشش کریں۔");
   }
-  return formatted;
+
+  return formatted.length === 8
+    ? `${formatted.slice(0, 4)}-${formatted.slice(4)}`
+    : formatted;
+}
+
+async function requestRealWhatsAppPairingCode(phoneNumber) {
+  return startOrPairWhatsAppSession(phoneNumber, { wantCode: true });
+}
+
+// سرور شروع ہوتے ہی پہلے سے محفوظ سیشنز کو دوبارہ فعال کریں
+function restoreSavedSessions() {
+  try {
+    const entries = fs.readdirSync(SESSIONS_ROOT, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const phone = entry.name.replace(/[^0-9]/g, "");
+      if (phone.length >= 8) {
+        startOrPairWhatsAppSession(phone, { wantCode: false }).catch((err) => {
+          console.error(`[ZakhmiXMD] Could not restore ${phone}:`, err.message);
+        });
+      }
+    }
+  } catch (err) {
+    console.error("[ZakhmiXMD] Session restore scan failed:", err.message);
+  }
 }
 
 function createWebServer() {
@@ -207,6 +300,7 @@ function createWebServer() {
       status: "ok",
       bot: config.botName || "ZakhmiXMD",
       version: config.version || "1.0.0",
+      activeSessions: countStoredSessions(),
       uptime: formatUptime(Date.now() - startTime),
     });
   });
@@ -220,14 +314,17 @@ function createWebServer() {
         return res.json({
           success: true,
           code: "CONNECTED",
-          message: "یہ نمبر پہلے سے واٹس ایپ کے ساتھ منسلک ہے۔",
+          activeSessions: countStoredSessions(),
+          message: "یہ نمبر پہلے سے واٹس ایپ کے ساتھ منسلک اور فعال ہے۔",
         });
       }
 
       return res.json({
         success: true,
         code,
-        message: "اصل پیرنگ کوڈ تیار ہو گیا ہے۔ واٹس ایپ میں Link with phone number میں لگائیں۔",
+        activeSessions: countStoredSessions(),
+        message:
+          "کوڈ تیار ہو گیا ہے۔ فوراً واٹس ایپ میں Linked Devices > Link with phone number میں لگائیں۔",
       });
     } catch (err) {
       return res.status(400).json({
@@ -238,28 +335,30 @@ function createWebServer() {
   });
 
   app.get("/", (req, res) => {
+    const sessionCount = countStoredSessions();
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.send(`<!DOCTYPE html>
 <html lang="ur" dir="rtl">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ZakhmiXMD — WhatsApp Pairing</title>
+  <title>ZakhmiXMD — Public Pairing</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #050b08;
-      --panel: #0b1510;
-      --card: rgba(13, 27, 20, 0.9);
-      --border: rgba(34, 197, 94, 0.22);
-      --text: #ecfdf5;
-      --muted: #86a394;
-      --green: #16a34a;
-      --green-bright: #22c55e;
-      --mint: #4ade80;
-      --danger: #f87171;
+      --bg-dark: #050811;
+      --bg-mid: #0c1326;
+      --glass: rgba(14, 22, 44, 0.84);
+      --line: rgba(124, 58, 237, 0.3);
+      --cyan-line: rgba(34, 211, 238, 0.42);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --v1: #7c3aed;
+      --v2: #06b6d4;
+      --ok: #34d399;
+      --err: #fb7185;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -268,93 +367,142 @@ function createWebServer() {
       min-height: 100vh;
       font-family: 'Plus Jakarta Sans', 'Noto Nastaliq Urdu', sans-serif;
       background:
-        radial-gradient(circle at 50% 0%, rgba(34, 197, 94, 0.18), transparent 45%),
-        linear-gradient(180deg, var(--bg), var(--panel));
+        radial-gradient(circle at 14% 16%, rgba(124, 58, 237, 0.32), transparent 42%),
+        radial-gradient(circle at 86% 84%, rgba(6, 182, 212, 0.25), transparent 44%),
+        linear-gradient(155deg, var(--bg-dark), var(--bg-mid));
       color: var(--text);
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 18px;
+      padding: 20px;
+      overflow-x: hidden;
     }
 
-    .box {
+    .glow {
+      position: fixed;
+      border-radius: 50%;
+      filter: blur(80px);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .glow-a {
+      width: 240px;
+      height: 240px;
+      background: rgba(124, 58, 237, 0.26);
+      top: -50px;
+      right: -50px;
+    }
+
+    .glow-b {
+      width: 250px;
+      height: 250px;
+      background: rgba(6, 182, 212, 0.22);
+      bottom: -60px;
+      left: -50px;
+    }
+
+    .frame {
+      position: relative;
+      z-index: 1;
       width: 100%;
-      max-width: 430px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 24px;
-      padding: 24px 20px;
-      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+      max-width: 440px;
+      background: var(--glass);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border: 1px solid var(--line);
+      border-radius: 28px;
+      padding: 26px 22px;
+      box-shadow: 0 25px 75px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
     }
 
-    .top-pill {
+    .header-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .chip {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 6px 12px;
+      padding: 6px 13px;
       border-radius: 999px;
-      background: rgba(34, 197, 94, 0.12);
-      border: 1px solid rgba(34, 197, 94, 0.28);
-      color: var(--mint);
+      background: rgba(124, 58, 237, 0.18);
+      border: 1px solid rgba(167, 139, 250, 0.35);
       font-size: 12px;
       font-weight: 700;
-      margin-bottom: 14px;
+      color: #e9d5ff;
     }
 
-    .pulse {
+    .dot {
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: var(--green-bright);
-      box-shadow: 0 0 10px var(--green-bright);
+      background: var(--ok);
+      box-shadow: 0 0 10px var(--ok);
     }
 
-    .brand-title {
-      font-size: 24px;
+    .ver-tag {
+      font-size: 12px;
+      font-weight: 700;
+      color: #67e8f9;
+      background: rgba(6, 182, 212, 0.12);
+      border: 1px solid rgba(103, 232, 249, 0.25);
+      padding: 5px 11px;
+      border-radius: 999px;
+    }
+
+    .title {
+      font-size: 25px;
       font-weight: 800;
-      color: var(--text);
+      background: linear-gradient(90deg, #ffffff, #d8b4fe, #67e8f9);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
       margin-bottom: 6px;
     }
 
-    .brand-sub {
+    .desc {
       font-size: 13.5px;
       line-height: 2;
       color: var(--muted);
-      margin-bottom: 20px;
+      margin-bottom: 18px;
     }
 
-    .stats-row {
+    .meta-row {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
       gap: 10px;
       margin-bottom: 18px;
     }
 
-    .stat-box {
-      background: rgba(5, 11, 8, 0.72);
-      border: 1px solid rgba(34, 197, 94, 0.15);
-      border-radius: 14px;
+    .meta-card {
+      background: rgba(6, 10, 22, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 16px;
       padding: 12px;
       text-align: center;
     }
 
-    .stat-val {
+    .meta-num {
       font-size: 16px;
       font-weight: 800;
-      color: var(--mint);
+      color: #67e8f9;
     }
 
-    .stat-lbl {
+    .meta-lbl {
       font-size: 11.5px;
       color: var(--muted);
-      margin-top: 3px;
+      margin-top: 2px;
     }
 
-    label {
+    .input-wrap label {
       display: block;
       font-size: 13px;
       font-weight: 700;
-      color: var(--text);
+      color: #e2e8f0;
       margin-bottom: 8px;
     }
 
@@ -362,155 +510,166 @@ function createWebServer() {
       width: 100%;
       direction: ltr;
       text-align: left;
-      padding: 14px 15px;
+      padding: 15px 16px;
       font-size: 16px;
       font-weight: 700;
-      color: var(--text);
-      background: rgba(5, 11, 8, 0.85);
-      border: 1px solid rgba(34, 197, 94, 0.25);
-      border-radius: 14px;
+      letter-spacing: 1px;
+      color: #fff;
+      background: rgba(6, 10, 22, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 16px;
       outline: none;
-      margin-bottom: 14px;
+      margin-bottom: 15px;
+      transition: border-color 0.2s, box-shadow 0.2s;
     }
 
     input[type="tel"]:focus {
-      border-color: var(--green-bright);
-      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.16);
+      border-color: #22d3ee;
+      box-shadow: 0 0 0 4px rgba(34, 211, 238, 0.15);
     }
 
-    .btn-main {
+    .submit-btn {
       width: 100%;
-      padding: 14px 16px;
+      padding: 15px 18px;
       border: none;
-      border-radius: 14px;
+      border-radius: 16px;
       font-family: inherit;
       font-size: 15px;
       font-weight: 800;
-      color: #041209;
-      background: linear-gradient(135deg, var(--green-bright), var(--mint));
+      color: #fff;
+      background: linear-gradient(135deg, var(--v1), var(--v2));
       cursor: pointer;
+      box-shadow: 0 14px 32px rgba(124, 58, 237, 0.35);
+      transition: transform 0.15s ease, opacity 0.2s ease;
     }
 
-    .btn-main:disabled {
-      opacity: 0.6;
-      cursor: not-allowed;
-    }
+    .submit-btn:active { transform: scale(0.98); }
+    .submit-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
-    .status-msg {
-      margin-top: 12px;
+    .feedback {
+      margin-top: 13px;
       font-size: 13px;
       line-height: 1.9;
       text-align: center;
       min-height: 20px;
     }
 
-    .status-msg.err { color: var(--danger); }
-    .status-msg.ok { color: var(--mint); }
+    .feedback.err { color: var(--err); }
+    .feedback.ok { color: var(--ok); }
 
-    .code-panel {
+    .code-box {
       margin-top: 16px;
-      padding: 16px;
-      border-radius: 16px;
-      background: rgba(5, 11, 8, 0.85);
-      border: 1px dashed rgba(74, 222, 128, 0.45);
+      padding: 18px;
+      border-radius: 18px;
+      background: rgba(6, 10, 22, 0.88);
+      border: 1px dashed var(--cyan-line);
       display: none;
       text-align: center;
     }
 
-    .code-panel.show { display: block; }
+    .code-box.show { display: block; }
 
-    .code-text {
+    .code-digits {
       direction: ltr;
-      font-size: 26px;
+      font-size: 27px;
       font-weight: 800;
-      letter-spacing: 4px;
-      color: var(--mint);
-      margin: 8px 0 12px;
+      letter-spacing: 5px;
+      color: #67e8f9;
+      margin: 10px 0 14px;
       user-select: all;
     }
 
-    .btn-copy {
-      padding: 8px 14px;
-      border-radius: 10px;
-      border: 1px solid rgba(74, 222, 128, 0.3);
-      background: rgba(34, 197, 94, 0.12);
-      color: var(--text);
+    .copy-action {
+      padding: 9px 16px;
+      border-radius: 12px;
+      border: 1px solid rgba(103, 232, 249, 0.3);
+      background: rgba(6, 182, 212, 0.14);
+      color: #fff;
       font-family: inherit;
       font-size: 12.5px;
       font-weight: 700;
       cursor: pointer;
     }
 
-    .guide {
-      margin-top: 18px;
-      padding-top: 14px;
-      border-top: 1px solid rgba(34, 197, 94, 0.14);
+    .steps {
+      margin-top: 20px;
+      padding-top: 16px;
+      border-top: 1px solid rgba(255, 255, 255, 0.09);
       font-size: 12.5px;
-      line-height: 2;
+      line-height: 2.1;
       color: var(--muted);
     }
+
+    .steps b { color: #e2e8f0; }
   </style>
 </head>
 <body>
-  <main class="box">
-    <div class="top-pill">
-      <span class="pulse"></span>
-      <span>ZAKHMI XMD • LIVE</span>
+  <div class="glow glow-a"></div>
+  <div class="glow glow-b"></div>
+
+  <main class="frame">
+    <div class="header-top">
+      <div class="chip">
+        <span class="dot"></span>
+        <span>ZakhmiXMD • Public</span>
+      </div>
+      <div class="ver-tag">v${config.version || "1.0.0"}</div>
     </div>
 
-    <div class="brand-title">WhatsApp Pairing</div>
-    <p class="brand-sub">
-      ملک کے کوڈ کے ساتھ واٹس ایپ نمبر لکھیں اور براہِ راست پیرنگ کوڈ حاصل کریں۔
+    <div class="title">پبلک پیرنگ پورٹل</div>
+    <p class="desc">
+      کوئی بھی صارف اپنا واٹس ایپ نمبر درج کر کے اپنا الگ سیشن اور پیرنگ کوڈ حاصل کر سکتا ہے۔
     </p>
 
-    <div class="stats-row">
-      <div class="stat-box">
-        <div class="stat-val">Active</div>
-        <div class="stat-lbl">Server Status</div>
+    <div class="meta-row">
+      <div class="meta-card">
+        <div id="sessionCount" class="meta-num">${sessionCount}</div>
+        <div class="meta-lbl">Saved Sessions</div>
       </div>
-      <div class="stat-box">
-        <div class="stat-val">v${config.version || "1.0.0"}</div>
-        <div class="stat-lbl">Bot Version</div>
+      <div class="meta-card">
+        <div class="meta-num">Public</div>
+        <div class="meta-lbl">Access Mode</div>
       </div>
     </div>
 
-    <form id="pairForm">
-      <label for="phone">WhatsApp Number (مثال: 923001234567)</label>
+    <form id="pairForm" class="input-wrap">
+      <label for="phone">واٹس ایپ نمبر (مثال: 923001234567)</label>
       <input id="phone" type="tel" placeholder="923001234567" required />
-      <button id="pairBtn" class="btn-main" type="submit">Generate Pairing Code</button>
+      <button id="submitBtn" class="submit-btn" type="submit">پیرنگ کوڈ بنائیں</button>
     </form>
 
-    <div id="statusMsg" class="status-msg"></div>
+    <div id="feedback" class="feedback"></div>
 
-    <div id="codePanel" class="code-panel">
-      <div style="font-size: 12.5px; color: var(--muted);">Pairing Code</div>
-      <div id="codeText" class="code-text">---- ----</div>
-      <button id="copyBtn" class="btn-copy" type="button">Copy Code</button>
+    <div id="codeBox" class="code-box">
+      <div style="font-size: 12.5px; color: var(--muted);">آپ کا پیرنگ کوڈ</div>
+      <div id="codeDigits" class="code-digits">---- ----</div>
+      <button id="copyBtn" class="copy-action" type="button">کوڈ کاپی کریں</button>
     </div>
 
-    <div class="guide">
-      <div>1. ملک کے کوڈ کے ساتھ نمبر درج کریں۔</div>
-      <div>2. کوڈ کاپی کر کے واٹس ایپ میں <b>Linked Devices &gt; Link with phone number</b> کھولیں۔</div>
-      <div>3. کوڈ لگائیں اور کنکشن مکمل کریں۔</div>
+    <div class="steps">
+      <div><b>1.</b> ملک کے کوڈ کے ساتھ نمبر درج کریں (بغیر + کے)۔</div>
+      <div><b>2.</b> واٹس ایپ میں <b>Linked Devices &gt; Link with phone number</b> کھولیں۔</div>
+      <div><b>3.</b> کوڈ لگائیں—ہر یوزر کا سیشن الگ محفوظ رہے گا۔</div>
     </div>
   </main>
 
   <script>
     const pairForm = document.getElementById("pairForm");
     const phoneInput = document.getElementById("phone");
-    const pairBtn = document.getElementById("pairBtn");
-    const statusMsg = document.getElementById("statusMsg");
-    const codePanel = document.getElementById("codePanel");
-    const codeText = document.getElementById("codeText");
+    const submitBtn = document.getElementById("submitBtn");
+    const feedback = document.getElementById("feedback");
+    const codeBox = document.getElementById("codeBox");
+    const codeDigits = document.getElementById("codeDigits");
     const copyBtn = document.getElementById("copyBtn");
+    const sessionCountEl = document.getElementById("sessionCount");
 
     pairForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      statusMsg.textContent = "";
-      statusMsg.className = "status-msg";
-      codePanel.classList.remove("show");
-      pairBtn.disabled = true;
-      pairBtn.textContent = "Generating...";
+      feedback.textContent = "";
+      feedback.className = "feedback";
+      codeBox.classList.remove("show");
+      submitBtn.disabled = true;
+      submitBtn.textContent = "کوڈ تیار ہو رہا ہے...";
 
       try {
         const res = await fetch("/api/pair", {
@@ -522,26 +681,29 @@ function createWebServer() {
         if (!res.ok || !data.success) {
           throw new Error(data.message || "کوڈ نہیں بن سکا۔");
         }
-        codeText.textContent = data.code;
-        codePanel.classList.add("show");
-        statusMsg.textContent = data.message;
-        statusMsg.className = "status-msg ok";
+        codeDigits.textContent = data.code;
+        codeBox.classList.add("show");
+        feedback.textContent = data.message;
+        feedback.className = "feedback ok";
+        if (typeof data.activeSessions === "number" && sessionCountEl) {
+          sessionCountEl.textContent = String(data.activeSessions);
+        }
       } catch (err) {
-        statusMsg.textContent = err.message;
-        statusMsg.className = "status-msg err";
+        feedback.textContent = err.message;
+        feedback.className = "feedback err";
       } finally {
-        pairBtn.disabled = false;
-        pairBtn.textContent = "Generate Pairing Code";
+        submitBtn.disabled = false;
+        submitBtn.textContent = "پیرنگ کوڈ بنائیں";
       }
     });
 
     copyBtn.addEventListener("click", async () => {
       try {
-        await navigator.clipboard.writeText(codeText.textContent.trim());
-        copyBtn.textContent = "Copied ✓";
-        setTimeout(() => (copyBtn.textContent = "Copy Code"), 1500);
+        await navigator.clipboard.writeText(codeDigits.textContent.trim());
+        copyBtn.textContent = "کاپی ہو گیا ✓";
+        setTimeout(() => (copyBtn.textContent = "کوڈ کاپی کریں"), 1600);
       } catch {
-        copyBtn.textContent = "Copy manually";
+        copyBtn.textContent = "دستی کاپی کریں";
       }
     });
   </script>
@@ -558,6 +720,7 @@ if (require.main === module) {
   console.log(`${config.botName} (${config.version}) initialized.`);
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server listening on port ${PORT}`);
+    restoreSavedSessions();
   });
 }
 
@@ -569,4 +732,5 @@ module.exports = {
   formatUptime,
   createWebServer,
   requestRealWhatsAppPairingCode,
+  startOrPairWhatsAppSession,
 };
