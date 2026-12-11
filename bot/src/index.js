@@ -3,16 +3,18 @@ const cors = require("cors");
 const fs = require("fs");
 const path = require("path");
 const config = require("./config");
-const { handleMeCommand } = require("./commands/me");
-const { handleToggleCommand } = require("./commands/toggles");
-const { handleModeCommand } = require("./commands/mode");
-const { handleModerationCommand } = require("./commands/moderation");
+const meCmd = require("./commands/me");
+const togglesCmd = require("./commands/toggles");
+const modeCmd = require("./commands/mode");
+const moderationCmd = require("./commands/moderation");
 
 const startTime = Date.now();
 let totalCommandsExecuted = 0;
 
-// ہر نمبر کے لیے فعال ساکٹس کا میپ تاکہ ایک دوسرے سے نہ ٹکرائیں
+// ہر نمبر کے لیے فعال ساکٹس کا میپ
 const activeSockets = new Map();
+// ایک ہی کنکشن میں ڈپلیکیٹ ایکٹو میسج روکنے کے لیے
+const sentActiveNotice = new Set();
 
 const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
 fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
@@ -44,23 +46,32 @@ function buildMainMenu({
   mode = "Public",
 }) {
   return [
-    "⚡ *ZAKHMI XMD* ⚡",
+    "👑✨ *SHAHZAD ZAKHMI 007* ✨👑",
     "بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ",
     "",
-    "• *Status:* Online",
-    `• *Uptime:* ${formatUptime(Date.now() - startTime)}`,
-    `• *Users:* ${totalUsers}`,
-    `• *Active Sessions:* ${activeSessions}`,
-    `• *Commands Used:* ${totalCommandsExecuted}`,
-    `• *Mode:* ${mode}`,
-    `• *Version:* ${config.version}`,
+    "💜 *ZAKHMI XMD BOT* 💜",
+    "🌹 *Welcome To Official Bot Menu* 🌹",
+    "",
+    "╭───〔 *BOT STATUS* 〕───╮",
+    "│ 🟢 *Status:* Online",
+    `│ ⏰ *Uptime:* ${formatUptime(Date.now() - startTime)}`,
+    `│ 👥 *Total Users:* ${totalUsers}`,
+    `│ 🔗 *Active Sessions:* ${activeSessions}`,
+    `│ ⚡ *Commands Used:* ${totalCommandsExecuted}`,
+    `│ 🌐 *Server:* ${serverStatus}`,
+    `│ 🔐 *Mode:* ${mode}`,
+    `│ 💎 *Version:* ${config.version || "1.0.0"}`,
+    "╰──────────────────────╯",
+    "",
+    "🌹 *نام سے نہیں، اپنے انداز سے پہچانے جاتے ہیں*",
+    "👑 *شہزاد زخمی جہاں جائیں، یاد رہ جاتے ہیں۔*",
     "",
     "📢 *Official Channel:*",
-    config.officialChannelUrl,
+    config.officialChannelUrl || "",
   ].join("\n");
 }
 
-function parseCommand(rawText, prefix = config.prefix) {
+function parseCommand(rawText, prefix = config.prefix || ".") {
   if (!rawText || typeof rawText !== "string") return null;
   const trimmed = rawText.trim();
   if (!trimmed.startsWith(prefix)) return null;
@@ -75,6 +86,43 @@ function parseCommand(rawText, prefix = config.prefix) {
   return { command, args, raw: trimmed };
 }
 
+function getCommandReactionEmoji(command = "") {
+  const cmd = String(command || "").toLowerCase();
+  if (cmd === "menu" || cmd === "m") return "👑";
+  if (cmd === "ping") return "⚡";
+  if (cmd === "me") return "👤";
+  if (cmd === "mode" || cmd === "public" || cmd === "private") return "🔐";
+  if (cmd === "toggle" || cmd === "toggles" || cmd === "on" || cmd === "off") return "🎛️";
+  if (
+    cmd === "ban" ||
+    cmd === "kick" ||
+    cmd === "warn" ||
+    cmd === "mute" ||
+    cmd === "unmute" ||
+    cmd === "promote" ||
+    cmd === "demote" ||
+    cmd === "del" ||
+    cmd === "delete"
+  ) {
+    return "🛡️";
+  }
+  return "✨";
+}
+
+async function runCommandHandler(mod, payload) {
+  if (!mod) return null;
+  const fn =
+    typeof mod === "function"
+      ? mod
+      : mod.handleMeCommand ||
+        mod.handleToggleCommand ||
+        mod.handleModeCommand ||
+        mod.handleModerationCommand ||
+        mod.default;
+  if (typeof fn !== "function") return null;
+  return await fn(payload);
+}
+
 async function handleIncomingMessage({
   text,
   senderId,
@@ -87,17 +135,19 @@ async function handleIncomingMessage({
   userSettings = {},
   modSettings = {},
 }) {
-  const parsed = parseCommand(text, config.prefix);
+  const parsed = parseCommand(text, config.prefix || ".");
   if (!parsed) {
     return { handled: false };
   }
 
   totalCommandsExecuted += 1;
+  const reactionEmoji = getCommandReactionEmoji(parsed.command);
 
   if (parsed.command === "menu" || parsed.command === "m") {
     return {
       handled: true,
       type: "menu",
+      reactionEmoji,
       imageUrl: config.officialDpUrl,
       channelJid: config.channelJid,
       channelUrl: config.officialChannelUrl,
@@ -115,38 +165,46 @@ async function handleIncomingMessage({
     return {
       handled: true,
       type: "text",
-      text: `⚡ *${config.botName}* is active and running.`,
+      reactionEmoji,
+      text: `⚡ *${config.botName || "ZakhmiXMD"}* is active and running.`,
       to: chatId,
     };
   }
 
   if (parsed.command === "me") {
-    return handleMeCommand({
+    const meRes = await runCommandHandler(meCmd, {
       args: parsed.args,
       userSettings,
       chatId,
       senderId,
     });
+    if (meRes) {
+      return { ...meRes, handled: true, reactionEmoji: meRes.reactionEmoji || reactionEmoji };
+    }
   }
 
-  const modeRes = await handleModeCommand({
+  const modeRes = await runCommandHandler(modeCmd, {
     command: parsed.command,
     args: parsed.args,
     chatId,
     senderId,
     userSettings,
   });
-  if (modeRes && modeRes.handled) return modeRes;
+  if (modeRes && modeRes.handled) {
+    return { ...modeRes, reactionEmoji: modeRes.reactionEmoji || reactionEmoji };
+  }
 
-  const toggleRes = await handleToggleCommand({
+  const toggleRes = await runCommandHandler(togglesCmd, {
     command: parsed.command,
     args: parsed.args,
     chatId,
     senderId,
   });
-  if (toggleRes && toggleRes.handled) return toggleRes;
+  if (toggleRes && toggleRes.handled) {
+    return { ...toggleRes, reactionEmoji: toggleRes.reactionEmoji || reactionEmoji };
+  }
 
-  const modRes = await handleModerationCommand({
+  const modRes = await runCommandHandler(moderationCmd, {
     command: parsed.command,
     args: parsed.args,
     chatId,
@@ -157,21 +215,218 @@ async function handleIncomingMessage({
     groupMeta,
     modSettings,
   });
-  if (modRes && modRes.handled) return modRes;
+  if (modRes && modRes.handled) {
+    return { ...modRes, reactionEmoji: modRes.reactionEmoji || reactionEmoji };
+  }
 
   return {
     handled: true,
     type: "text",
-    text: `⚙️ کمانڈ *${config.prefix}${parsed.command}* موصول ہوئی۔`,
+    reactionEmoji,
+    text: `⚙️ کمانڈ *${config.prefix || "."}${parsed.command}* موصول ہوئی۔`,
     to: chatId,
   };
+}
+
+function extractMessageText(msg) {
+  const m = msg?.message;
+  if (!m) return "";
+  return (
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.imageMessage?.caption ||
+    m.videoMessage?.caption ||
+    m.buttonsResponseMessage?.selectedButtonId ||
+    m.listResponseMessage?.singleSelectReply?.selectedRowId ||
+    ""
+  );
+}
+
+function normalizeJidUser(jid = "") {
+  return String(jid).split(":")[0].split("@")[0].replace(/[^0-9]/g, "");
+}
+
+function buildForwardContextInfo(result = {}) {
+  const info = {
+    isForwarded: true,
+    forwardingScore: 999,
+  };
+  if (result.channelUrl || config.officialChannelUrl) {
+    info.externalAdReply = {
+      title: config.botName || "ZakhmiXMD",
+      body: "Shahzad Zakhmi 007 • Official Bot",
+      mediaType: 1,
+      thumbnailUrl: result.imageUrl || config.officialDpUrl || "",
+      sourceUrl: result.channelUrl || config.officialChannelUrl || "",
+      renderLargerThumbnail: true,
+    };
+  }
+  return info;
+}
+
+async function sendBotActiveNotice(sock, cleanNumber) {
+  const noticeKey = `${cleanNumber}:${sock?.user?.id || ""}`;
+  if (sentActiveNotice.has(noticeKey)) return;
+  sentActiveNotice.add(noticeKey);
+
+  const selfUserId = sock?.user?.id;
+  const targetJid = selfUserId
+    ? `${normalizeJidUser(selfUserId)}@s.whatsapp.net`
+    : `${cleanNumber}@s.whatsapp.net`;
+
+  const activeText = [
+    "🟢 *ZAKHMI XMD BOT ACTIVE*",
+    "بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ",
+    "",
+    `• *Number:* +${cleanNumber}`,
+    `• *Version:* ${config.version || "1.0.0"}`,
+    "• *Status:* Connected & Active",
+    "",
+    "اب آپ اپنے نمبر، کسی بھی چیٹ یا گروپ میں کمانڈ استعمال کر سکتے ہیں۔",
+  ].join("\n");
+
+  const dpUrl = config.officialDpUrl;
+  if (dpUrl && typeof dpUrl === "string" && dpUrl.startsWith("http")) {
+    try {
+      await sock.sendMessage(targetJid, {
+        image: { url: dpUrl },
+        caption: activeText,
+        contextInfo: buildForwardContextInfo({ imageUrl: dpUrl }),
+      });
+      return;
+    } catch (err) {
+      console.error(`[ZakhmiXMD] DP send failed for ${cleanNumber}:`, err.message);
+    }
+  }
+
+  try {
+    await sock.sendMessage(targetJid, {
+      text: activeText,
+      contextInfo: buildForwardContextInfo({}),
+    });
+  } catch (err) {
+    console.error(`[ZakhmiXMD] Active message failed for ${cleanNumber}:`, err.message);
+  }
+}
+
+async function attachMessageListener(sock, cleanNumber) {
+  sock.ev.on("messages.upsert", async ({ messages, type }) => {
+    if (type !== "notify" && type !== "append") return;
+    if (!Array.isArray(messages)) return;
+
+    for (const msg of messages) {
+      try {
+        if (!msg?.message || !msg?.key) continue;
+        // اپنے ہی بوٹ کے بھیجے ہوئے جوابات پر لُوپ روکنے کے لیے
+        if (msg.message.reactionMessage) continue;
+
+        const chatId = msg.key.remoteJid;
+        if (!chatId || chatId === "status@broadcast") continue;
+
+        const text = extractMessageText(msg).trim();
+        if (!text) continue;
+
+        const isGroup = chatId.endsWith("@g.us");
+        const senderId = isGroup
+          ? msg.key.participant || sock?.user?.id || chatId
+          : msg.key.fromMe
+          ? sock?.user?.id || chatId
+          : chatId;
+
+        const senderNum = normalizeJidUser(senderId);
+        const ownerNum = normalizeJidUser(config.ownerNumber || cleanNumber);
+        const isOwner = Boolean(
+          msg.key.fromMe || (senderNum && senderNum === ownerNum)
+        );
+
+        let groupMeta = {};
+        let isAdmin = isOwner;
+
+        if (isGroup && typeof sock.groupMetadata === "function") {
+          try {
+            groupMeta = await sock.groupMetadata(chatId);
+            const participants = groupMeta?.participants || [];
+            const match = participants.find(
+              (p) => normalizeJidUser(p.id) === senderNum
+            );
+            if (match && (match.admin === "admin" || match.admin === "superadmin")) {
+              isAdmin = true;
+            }
+          } catch {
+            // ignore groupMetadata error
+          }
+        }
+
+        const result = await handleIncomingMessage({
+          text,
+          senderId,
+          chatId,
+          isGroup,
+          isOwner,
+          isAdmin,
+          groupMeta,
+        });
+
+        if (!result || !result.handled) continue;
+
+        // کمانڈ والے میسج پر ایموجی ری ایکٹ لگائیں
+        if (result.reactionEmoji) {
+          try {
+            await sock.sendMessage(chatId, {
+              react: {
+                text: result.reactionEmoji,
+                key: msg.key,
+              },
+            });
+          } catch {
+            // ignore reaction error
+          }
+        }
+
+        const forwardCtx = buildForwardContextInfo(result);
+
+        if (result.type === "menu" && result.imageUrl) {
+          try {
+            await sock.sendMessage(
+              chatId,
+              {
+                image: { url: result.imageUrl },
+                caption: result.text,
+                contextInfo: forwardCtx,
+              },
+              { quoted: msg }
+            );
+            continue;
+          } catch {
+            // اگر تصویر نہ آئے تو متن فارورڈ اسٹائل کے ساتھ بھیج دیں
+          }
+        }
+
+        await sock.sendMessage(
+          chatId,
+          {
+            text: result.text,
+            contextInfo: forwardCtx,
+          },
+          { quoted: msg }
+        );
+      } catch (err) {
+        console.error(
+          `[ZakhmiXMD] Message handling error (${cleanNumber}):`,
+          err.message
+        );
+      }
+    }
+  });
 }
 
 // ہر صارف کے نمبر کے لیے الگ WhatsApp / Baileys ساکٹ اور پیرنگ کوڈ
 async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}) {
   const cleanNumber = String(phoneNumber || "").replace(/[^0-9]/g, "");
   if (!cleanNumber || cleanNumber.length < 8) {
-    throw new Error("ملک کے کوڈ کے ساتھ درست واٹس ایپ نمبر لکھیں (مثلاً 923001234567)۔");
+    throw new Error(
+      "ملک کے کوڈ کے ساتھ درست واٹس ایپ نمبر لکھیں (مثلاً 923001234567)۔"
+    );
   }
 
   let baileys;
@@ -190,7 +445,6 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
     DisconnectReason,
   } = baileys;
 
-  // پرانا کھلا ساکٹ ہو تو صاف بند کر کے نیا ساکٹ بنائیں تاکہ تصادم نہ ہو
   const existingSock = activeSockets.get(cleanNumber);
   if (existingSock) {
     try {
@@ -216,6 +470,7 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
   });
 
   activeSockets.set(cleanNumber, sock);
+  attachMessageListener(sock, cleanNumber);
 
   sock.ev.on("creds.update", saveCreds);
 
@@ -223,6 +478,7 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
     const { connection, lastDisconnect } = update || {};
     if (connection === "open") {
       console.log(`[ZakhmiXMD] WhatsApp linked & online for ${cleanNumber}`);
+      await sendBotActiveNotice(sock, cleanNumber);
     } else if (connection === "close") {
       const statusCode =
         lastDisconnect?.error?.output?.statusCode ||
@@ -230,11 +486,15 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
       const shouldReconnect = statusCode !== DisconnectReason?.loggedOut;
 
       activeSockets.delete(cleanNumber);
+      sentActiveNotice.delete(`${cleanNumber}:${sock?.user?.id || ""}`);
 
       if (shouldReconnect && sock.authState?.creds?.registered) {
         console.log(`[ZakhmiXMD] Reconnecting session for ${cleanNumber}...`);
         startOrPairWhatsAppSession(cleanNumber, { wantCode: false }).catch((err) => {
-          console.error(`[ZakhmiXMD] Reconnect failed for ${cleanNumber}:`, err.message);
+          console.error(
+            `[ZakhmiXMD] Reconnect failed for ${cleanNumber}:`,
+            err.message
+          );
         });
       } else if (statusCode === DisconnectReason?.loggedOut) {
         console.log(`[ZakhmiXMD] Session logged out for ${cleanNumber}`);
@@ -250,7 +510,6 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
     return "STARTED";
   }
 
-  // ساکٹ تیار ہونے کے لیے مختصر وقفہ
   await new Promise((resolve) => setTimeout(resolve, 2000));
 
   const rawCode = await sock.requestPairingCode(cleanNumber);
@@ -271,7 +530,6 @@ async function requestRealWhatsAppPairingCode(phoneNumber) {
   return startOrPairWhatsAppSession(phoneNumber, { wantCode: true });
 }
 
-// سرور شروع ہوتے ہی پہلے سے محفوظ سیشنز کو دوبارہ فعال کریں
 function restoreSavedSessions() {
   try {
     const entries = fs.readdirSync(SESSIONS_ROOT, { withFileTypes: true });
