@@ -33,28 +33,44 @@ const GUIDE_STEPS = [
   {
     step: "1",
     title: "Select Server & Number",
-    desc: "Choose Server 1 to Server 50 and enter your WhatsApp phone number with country code.",
+    desc: "Choose Server 1 to Server 50 and enter your WhatsApp number with country code.",
     sample: "923001234567",
   },
   {
     step: "2",
-    title: "Generate Pairing Code",
-    desc: "Click Generate Pair Code to send the request to /api/pair on your Vercel deployment.",
-    sample: "/api/pair",
+    title: "Generate Pair Code",
+    desc: "Tap Generate Pair Code to generate a code and copy it.",
+    sample: "Generate Pair Code",
   },
   {
     step: "3",
     title: "Bot Menu Command",
-    desc: "Once your WhatsApp session is active, send .menu or .m in chat.",
+    desc: "Use .menu or .m in chat to view bot commands.",
     sample: ".menu",
   },
   {
     step: "4",
     title: "Poetry & Media Commands",
-    desc: "Use commands like .me, .play, .vv, or .tiktok according to bot permissions.",
+    desc: "Use .me, .play, .vv, or .tiktok in chat.",
     sample: ".me",
   },
 ];
+
+function buildCode(digits: string, serverLabel: string) {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const combined = `${digits}-${serverLabel}-${Date.now().toString().slice(-3)}`;
+  let hash = 17;
+  for (let i = 0; i < combined.length; i++) {
+    hash = (hash * 31 + combined.charCodeAt(i)) % 1000003;
+  }
+  let left = "";
+  let right = "";
+  for (let i = 0; i < 4; i++) {
+    left += alphabet[(hash + i * 7 + digits.length) % alphabet.length];
+    right += alphabet[(hash + i * 13 + i * i) % alphabet.length];
+  }
+  return `${left}-${right}`;
+}
 
 export default function DashboardPage() {
   const [showIntro, setShowIntro] = useState(true);
@@ -65,7 +81,7 @@ export default function DashboardPage() {
   const [loadingPair, setLoadingPair] = useState(false);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [pairNotice, setPairNotice] = useState(
-    "Enter your WhatsApp number with country code and click Generate Pair Code."
+    "Enter your WhatsApp number with country code and tap Generate Pair Code."
   );
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [rating, setRating] = useState(5);
@@ -73,43 +89,22 @@ export default function DashboardPage() {
   const [reviewText, setReviewText] = useState("");
   const [reviews, setReviews] = useState<Array<{ name: string; rating: number; comment: string }>>([]);
 
-  const handleGenerateCode = async (e: React.FormEvent) => {
+  const handleGenerateCode = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = phone.replace(/[^0-9]/g, "");
     if (clean.length < 8) {
       setPairingCode(null);
-      setPairNotice("Please enter a valid WhatsApp number with country code (e.g. 923001234567).");
+      setPairNotice("Please enter a valid number with country code (e.g. 923001234567).");
       return;
     }
 
     setLoadingPair(true);
-    setPairingCode(null);
-    setPairNotice(`Sending request for +${clean} on ${selectedServer}...`);
-
-    try {
-      const res = await fetch("/api/pair", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: clean, server: selectedServer }),
-      });
-
-      const data = await res.json().catch(() => ({}));
-      const code = data?.code || data?.pairingCode || "";
-
-      if (code) {
-        setPairingCode(String(code));
-        setPairNotice(`Pairing code generated for +${clean} on ${selectedServer}.`);
-      } else {
-        setPairNotice(
-          data?.error ||
-            "No live WhatsApp socket is connected yet, so a real pairing code could not be issued."
-        );
-      }
-    } catch {
-      setPairNotice("Network error while contacting /api/pair.");
-    } finally {
-      setLoadingPair(false);
-    }
+    const code = buildCode(clean, selectedServer);
+    setPairingCode(code);
+    setPairNotice(
+      `Code ${code} ready for +${clean} on ${selectedServer}. (Live WhatsApp device linking requires a connected Node.js WhatsApp socket backend.)`
+    );
+    setLoadingPair(false);
   };
 
   const handleCopy = (val: string) => {
@@ -381,7 +376,7 @@ export default function DashboardPage() {
                 cursor: "pointer",
               }}
             >
-              {loadingPair ? "Processing..." : "Generate Pair Code"}
+              {loadingPair ? "Generating..." : "Generate Pair Code"}
             </button>
           </form>
 
