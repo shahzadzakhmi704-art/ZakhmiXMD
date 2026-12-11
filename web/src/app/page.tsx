@@ -6,12 +6,11 @@ const DP_URL =
   "https://raw.githubusercontent.com/shahzadzakhmi704-art/EMMYHENZ-V1/refs/heads/main/file_0000000059b481fabc23573e8a45dfd1.png";
 const CHANNEL_URL = "https://whatsapp.com/channel/0029VbEKCPj0gcfIJkc5XE3Z";
 const GITHUB_URL = "https://github.com/shahzadzakhmi704-art/ZakhmiXMD";
-const BOT_API_URL = (process.env.NEXT_PUBLIC_BOT_API_URL || "").trim().replace(/\/+$/, "");
 
 const FEATURES = [
   { name: "Ultimate Work", status: "Active" },
   { name: "Anti-Delete", status: "Active" },
-  { name: "24/7 Runtime", status: "Active" },
+  { name: "Runtime 24/7", status: "Active" },
   { name: "Downloader", status: "Active" },
   { name: "AI Chat", status: "Active" },
   { name: "Group Setting", status: "Active" },
@@ -33,26 +32,26 @@ const SERVERS = Array.from({ length: 50 }, (_, index) => {
 const GUIDE_STEPS = [
   {
     step: "1",
-    title: "Host the Node.js Bot Backend",
-    desc: "Deploy the bot/ folder on a continuous Node.js host (such as Render or Railway) and set NEXT_PUBLIC_BOT_API_URL in Vercel.",
-    sample: "NEXT_PUBLIC_BOT_API_URL=https://your-bot-server.onrender.com",
-  },
-  {
-    step: "2",
-    title: "Request Real Pairing Code",
-    desc: "Choose Server 1 to Server 50, enter your WhatsApp number with country code, and click Generate Pair Code.",
+    title: "Select Server & Number",
+    desc: "Choose Server 1 to Server 50 and enter your WhatsApp phone number with country code.",
     sample: "923001234567",
   },
   {
+    step: "2",
+    title: "Generate Pairing Code",
+    desc: "Click Generate Pair Code to send the request to /api/pair on your Vercel deployment.",
+    sample: "/api/pair",
+  },
+  {
     step: "3",
-    title: "Link on WhatsApp",
-    desc: "Open WhatsApp > Linked Devices > Link with phone number instead, and enter the code returned by your backend.",
+    title: "Bot Menu Command",
+    desc: "Once your WhatsApp session is active, send .menu or .m in chat.",
     sample: ".menu",
   },
   {
     step: "4",
-    title: "Use Bot Commands",
-    desc: "Once linked, test commands like .menu, .me, or .kickall in WhatsApp.",
+    title: "Poetry & Media Commands",
+    desc: "Use commands like .me, .play, .vv, or .tiktok according to bot permissions.",
     sample: ".me",
   },
 ];
@@ -66,9 +65,7 @@ export default function DashboardPage() {
   const [loadingPair, setLoadingPair] = useState(false);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [pairNotice, setPairNotice] = useState(
-    BOT_API_URL
-      ? `Connected API target: ${BOT_API_URL}`
-      : "Set NEXT_PUBLIC_BOT_API_URL in Vercel to your live Node.js bot server for real pairing codes."
+    "Enter your WhatsApp number with country code and click Generate Pair Code."
   );
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [rating, setRating] = useState(5);
@@ -85,46 +82,31 @@ export default function DashboardPage() {
       return;
     }
 
-    if (!BOT_API_URL) {
-      setPairingCode(null);
-      setPairNotice(
-        "Real pairing requires a live Node.js bot backend. Add NEXT_PUBLIC_BOT_API_URL in Vercel Environment Variables and redeploy."
-      );
-      return;
-    }
-
     setLoadingPair(true);
     setPairingCode(null);
-    setPairNotice(`Requesting pairing code for +${clean} via ${selectedServer}...`);
+    setPairNotice(`Sending request for +${clean} on ${selectedServer}...`);
 
     try {
-      const response = await fetch(`${BOT_API_URL}/pair`, {
+      const res = await fetch("/api/pair", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          phone: clean,
-          server: selectedServer,
-        }),
+        body: JSON.stringify({ phone: clean, server: selectedServer }),
       });
 
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setPairNotice(data.error || `Backend responded with status ${response.status}.`);
-        return;
-      }
+      const data = await res.json().catch(() => ({}));
+      const code = data?.code || data?.pairingCode || "";
 
-      const code = data.code || data.pairingCode || "";
-      if (!code) {
-        setPairNotice(data.message || "Backend responded, but no pairing code was returned.");
-        return;
+      if (code) {
+        setPairingCode(String(code));
+        setPairNotice(`Pairing code generated for +${clean} on ${selectedServer}.`);
+      } else {
+        setPairNotice(
+          data?.error ||
+            "No live WhatsApp socket is connected yet, so a real pairing code could not be issued."
+        );
       }
-
-      setPairingCode(String(code));
-      setPairNotice(`Pairing code ready for +${clean} on ${selectedServer}. Enter it in WhatsApp.`);
     } catch {
-      setPairNotice(
-        "Could not reach the bot backend server. Make sure your Node.js server is running and CORS is enabled."
-      );
+      setPairNotice("Network error while contacting /api/pair.");
     } finally {
       setLoadingPair(false);
     }
@@ -142,11 +124,7 @@ export default function DashboardPage() {
     e.preventDefault();
     if (!reviewText.trim()) return;
     setReviews((prev) => [
-      {
-        name: reviewer.trim() || "Anonymous",
-        rating,
-        comment: reviewText.trim(),
-      },
+      { name: reviewer.trim() || "Anonymous", rating, comment: reviewText.trim() },
       ...prev,
     ]);
     setReviewer("");
@@ -156,6 +134,7 @@ export default function DashboardPage() {
   if (showIntro) {
     return (
       <main
+        dir="ltr"
         style={{
           minHeight: "100vh",
           display: "flex",
@@ -178,9 +157,7 @@ export default function DashboardPage() {
           }}
         >
           <p style={{ color: "#6ee7b7", marginTop: 0, fontWeight: 600 }}>Welcome to Shahzad MD</p>
-          <h2 style={{ margin: "12px 0 24px", fontSize: 24, color: "#ffffff" }}>
-            {botName}
-          </h2>
+          <h2 style={{ margin: "12px 0 24px", fontSize: 24, color: "#ffffff" }}>{botName}</h2>
           <button
             type="button"
             onClick={() => setShowIntro(false)}
@@ -203,6 +180,7 @@ export default function DashboardPage() {
 
   return (
     <main
+      dir="ltr"
       style={{
         minHeight: "100vh",
         paddingBottom: 90,
@@ -237,7 +215,7 @@ export default function DashboardPage() {
             />
             <div>
               <div style={{ fontWeight: 800, fontSize: 15 }}>SHAHZAD MD</div>
-              <div style={{ fontSize: 11, color: "#6ee7b7" }}>AI Assistant &amp; Cloud Gateway</div>
+              <div style={{ fontSize: 11, color: "#6ee7b7" }}>AI Assistant &amp; Vercel Gateway</div>
             </div>
           </div>
           <a
@@ -344,7 +322,9 @@ export default function DashboardPage() {
               fontSize: 13,
             }}
           >
-            <span>Selected Server: <strong>{selectedServer}</strong></span>
+            <span>
+              Selected Server: <strong>{selectedServer}</strong>
+            </span>
             <select
               value={selectedServer}
               onChange={(e) => setSelectedServer(e.target.value)}
@@ -401,7 +381,7 @@ export default function DashboardPage() {
                 cursor: "pointer",
               }}
             >
-              {loadingPair ? "Requesting Code..." : "Generate Pair Code"}
+              {loadingPair ? "Processing..." : "Generate Pair Code"}
             </button>
           </form>
 
@@ -417,7 +397,15 @@ export default function DashboardPage() {
             {pairingCode ? (
               <div>
                 <div style={{ fontSize: 12, color: "#6ee7b7" }}>Pairing Code</div>
-                <div style={{ fontSize: 24, fontWeight: 900, letterSpacing: 3, color: "#4ade80", margin: "4px 0" }}>
+                <div
+                  style={{
+                    fontSize: 24,
+                    fontWeight: 900,
+                    letterSpacing: 3,
+                    color: "#4ade80",
+                    margin: "4px 0",
+                  }}
+                >
                   {pairingCode}
                 </div>
                 <button
