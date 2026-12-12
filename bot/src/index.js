@@ -34,29 +34,38 @@ const MEDIA_FOLDER = path.join(process.cwd(), "bot/media");
 fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
 fs.mkdirSync(TEMP_ROOT, { recursive: true });
 
+// 109 اور 110 والی آڈیو فائلیں
 const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
 const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
+
+// .me اور .mail پر ایک ہی مقررہ آڈیو فائل
 const ME_AUDIO = "AUD-20261212-WA0093.opus";
 const SINGLE_MAIL_AUDIO = "AUD-20261212-WA0093.opus";
 
 const COMMAND_REACTIONS = {
   menu: "📜",
+  m: "📜",
   owner: "👑",
   me: "✨",
   mail: "💌",
   song: "🎶",
-  s: "🎭",
-  as: "👻",
-  tagall: "💀",
-  donthack: "👾",
+  play: "🎵",
+  s: "🎨",
+  sticker: "🎨",
+  as: "🌟",
   vv: "👁️",
   antidelete: "🛡️",
   antilink: "🔗",
   mode: "⚙️",
+  tagall: "💀",
+  donthack: "👾",
+  kick: "🚫",
+  kickall: "🚫",
   pair: "🔐",
   react: "⚡",
 };
 
+// آٹو ریپیئر: غیر متوقع ایررز پر پورا پراسیس گرنے سے بچائیں
 process.on("uncaughtException", (err) => {
   lastConnectionError = `UncaughtException: ${err?.message || String(err)}`;
   console.error("[ShahzadXMD AutoRepair] uncaughtException:", lastConnectionError);
@@ -81,6 +90,18 @@ function getConnectedSessionCount() {
 
 function getActiveSessionNumbers() {
   return Array.from(connectedNumbers);
+}
+
+function buildForwardedChannelContext() {
+  return {
+    forwardingScore: 999,
+    isForwarded: true,
+    forwardedNewsletterMessageInfo: {
+      newsletterJid: config.channelJid || "120363431725172035@newsletter",
+      newsletterName: config.botName || "Shahzad Zakhmi 007",
+      serverMessageId: 101,
+    },
+  };
 }
 
 function parseCommand(rawText, prefix = store.getState().prefix || ".") {
@@ -210,46 +231,125 @@ async function convertBufferWithFfmpeg(inputBuffer, inExt, outExt, extraArgs = [
   }
 }
 
-async function createStickerFromMessage(sock, chatId, msg, quotedMsg) {
-  const targetMessage = unwrapViewOnceMessage(quotedMsg?.message || msg?.message);
-  const downloaded = await downloadBaileysMediaBuffer(targetMessage);
+async function processMediaCommand(sock, chatId, msg, result) {
+  const targetMessage = unwrapViewOnceMessage(result.quotedMsg?.message || msg?.message);
+  let downloaded = null;
+  if (result.mediaBuffer && Buffer.isBuffer(result.mediaBuffer)) {
+    downloaded = { buffer: result.mediaBuffer, kind: result.mediaType || "image" };
+  } else {
+    downloaded = await downloadBaileysMediaBuffer(targetMessage);
+  }
+
   if (!downloaded || !downloaded.buffer?.length) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ تصویر یا ویڈیو کا ریپلائی کر کے `.s` لکھیں تاکہ اسٹیکر بن سکے۔" },
+      { text: "❌ Could not read media. Please send or reply directly to a photo, video, audio, or sticker." },
       { quoted: msg }
     );
     return;
   }
 
-  const inExt = downloaded.kind === "video" ? "mp4" : "jpg";
-  try {
-    const webpBuf = await convertBufferWithFfmpeg(downloaded.buffer, inExt, "webp", [
-      "-vf",
-      "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
-      "-vcodec",
-      "libwebp",
-      "-lossless",
-      "0",
-      "-compression_level",
-      "4",
-      "-q:v",
-      "80",
-      "-loop",
-      "0",
-      "-preset",
-      "picture",
-      "-an",
-      "-vsync",
-      "0",
-    ]);
-    await sock.sendMessage(chatId, { sticker: webpBuf }, { quoted: msg });
-  } catch {
-    await sock.sendMessage(
-      chatId,
-      { text: "⚠️ سرور پر `ffmpeg` موجود یا فعال نہیں ہے، اس لیے اسٹیکر کنورٹ نہیں ہو سکا۔" },
-      { quoted: msg }
-    );
+  const tool = result.tool;
+  const buf = downloaded.buffer;
+
+  if (tool === "s" || tool === "sticker" || tool === "as") {
+    try {
+      const webpBuf = await convertBufferWithFfmpeg(
+        buf,
+        downloaded.kind === "video" ? "mp4" : "jpg",
+        "webp",
+        [
+          "-vf",
+          "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
+          "-vcodec",
+          "libwebp",
+          "-lossless",
+          "0",
+          "-compression_level",
+          "4",
+          "-q:v",
+          "75",
+          "-loop",
+          "0",
+          "-preset",
+          "default",
+          "-an",
+          "-vsync",
+          "0",
+        ]
+      );
+      await sock.sendMessage(chatId, { sticker: webpBuf }, { quoted: msg });
+    } catch {
+      if (downloaded.kind === "video") {
+        await sock.sendMessage(chatId, { video: buf, caption: "🎬 Media output" }, { quoted: msg }).catch(() => {});
+      } else {
+        await sock.sendMessage(chatId, { image: buf, caption: "🖼️ Sticker source image" }, { quoted: msg }).catch(() => {});
+      }
+    }
+    return;
+  }
+
+  if (tool === "toimg") {
+    try {
+      const pngBuf = await convertBufferWithFfmpeg(buf, "webp", "png");
+      await sock.sendMessage(chatId, { image: pngBuf, caption: "🖼️ Sticker converted to image" }, { quoted: msg });
+    } catch {
+      await sock.sendMessage(chatId, { image: buf, caption: "🖼️ Image output" }, { quoted: msg });
+    }
+    return;
+  }
+
+  if (tool === "tomp3") {
+    try {
+      const mp3Buf = await convertBufferWithFfmpeg(buf, downloaded.kind === "video" ? "mp4" : "ogg", "mp3", [
+        "-vn",
+        "-ab",
+        "128k",
+      ]);
+      await sock.sendMessage(
+        chatId,
+        { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false },
+        { quoted: msg }
+      );
+    } catch {
+      await sock.sendMessage(chatId, { text: "❌ Could not convert media to MP3." }, { quoted: msg });
+    }
+    return;
+  }
+
+  if (tool === "tomp4") {
+    try {
+      const mp4Buf = await convertBufferWithFfmpeg(buf, "webp", "mp4", [
+        "-movflags",
+        "faststart",
+        "-pix_fmt",
+        "yuv420p",
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+      ]);
+      await sock.sendMessage(chatId, { video: mp4Buf, caption: "🎬 Converted to MP4" }, { quoted: msg });
+    } catch {
+      await sock.sendMessage(chatId, { text: "❌ Could not convert sticker/media to MP4." }, { quoted: msg });
+    }
+    return;
+  }
+
+  if (tool === "crop" || tool === "resize" || tool === "blur" || tool === "take") {
+    try {
+      const vf =
+        tool === "blur"
+          ? "gblur=sigma=12"
+          : tool === "crop"
+          ? "crop=iw*0.8:ih*0.8"
+          : "scale=640:640:force_original_aspect_ratio=decrease";
+      const outImg = await convertBufferWithFfmpeg(buf, downloaded.kind === "sticker" ? "webp" : "jpg", "jpg", [
+        "-vf",
+        vf,
+      ]);
+      await sock.sendMessage(chatId, { image: outImg, caption: `🎨 Applied *${tool}*` }, { quoted: msg });
+    } catch {
+      await sock.sendMessage(chatId, { image: buf, caption: `🎨 Processed with *${tool}*` }, { quoted: msg });
+    }
   }
 }
 
@@ -280,54 +380,152 @@ async function openViewOnceMedia(sock, chatId, msg, quotedMsg) {
   }
 }
 
-async function fetchSongWithMedia(query) {
-  const searchResp = await fetch(
-    `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&limit=1`
-  );
-  if (!searchResp.ok) {
-    return { text: `❌ *${query}* کے لیے گانا نہیں مل سکا۔` };
+async function executeSearchOrMusic(result) {
+  const provider = result.provider;
+  const query = result.query;
+
+  if (provider === "wiki") {
+    const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`;
+    const resp = await fetch(url, { headers: { "User-Agent": "ShahzadZakhmi007Bot/1.0" } });
+    if (!resp.ok) return { text: `❌ No Wikipedia summary found for *${query}*.` };
+    const data = await resp.json();
+    return {
+      text: `📚 *${data.title || query}*\n\n${data.extract || "No summary available."}${
+        data.content_urls?.desktop?.page ? `\n\n🔗 ${data.content_urls.desktop.page}` : ""
+      }`,
+    };
   }
-  const searchData = await searchResp.json();
-  const track = searchData?.results?.[0];
-  if (!track) {
-    return { text: `🎵 *${query}* کے لیے کوئی نتیجہ نہیں ملا۔` };
+
+  if (provider === "define") {
+    const word = encodeURIComponent(String(query).trim().split(/\s+/)[0]);
+    const resp = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${word}`);
+    if (!resp.ok) return { text: `❌ Definition not found for *${query}*.` };
+    const arr = await resp.json();
+    const def = arr?.[0]?.meanings?.[0]?.definitions?.[0]?.definition;
+    const partOfSpeech = arr?.[0]?.meanings?.[0]?.partOfSpeech || "";
+    return {
+      text: `📖 *${arr?.[0]?.word || query}* ${partOfSpeech ? `(${partOfSpeech})` : ""}\n• ${def || "No definition."}`,
+    };
   }
 
-  const artworkUrl = track.artworkUrl100
-    ? String(track.artworkUrl100).replace("100x100bb", "600x600bb")
-    : null;
+  if (provider === "weather") {
+    const geoResp = await fetch(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=1`
+    );
+    const geo = await geoResp.json();
+    const place = geo?.results?.[0];
+    if (!place) return { text: `❌ Location not found for *${query}*.` };
+    const wResp = await fetch(
+      `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current_weather=true`
+    );
+    const w = await wResp.json();
+    const cw = w?.current_weather;
+    return {
+      text: [
+        `🌤️ *Weather in ${place.name}, ${place.country || ""}*`,
+        `• *Temperature:* ${cw?.temperature ?? "N/A"}°C`,
+        `• *Wind Speed:* ${cw?.windspeed ?? "N/A"} km/h`,
+      ].join("\n"),
+    };
+  }
 
-  const detailsText = [
-    "🎶 *SONG DETAILS*",
-    `• *Title:* ${track.trackName || query}`,
-    `• *Artist:* ${track.artistName || "Unknown"}`,
-    `• *Album:* ${track.collectionName || "Single"}`,
-    track.releaseDate ? `• *Released:* ${String(track.releaseDate).slice(0, 10)}` : "",
-    track.trackViewUrl ? `• *Link:* ${track.trackViewUrl}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  if (provider === "translate") {
+    const parts = String(query).trim().split(/\s+/);
+    const targetLang = parts.length > 1 && /^[a-z]{2,5}$/i.test(parts[0]) ? parts[0].toLowerCase() : "ur";
+    const textToTranslate = targetLang === parts[0]?.toLowerCase() ? parts.slice(1).join(" ") : query;
+    const trUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+      textToTranslate
+    )}&langpair=en|${encodeURIComponent(targetLang)}`;
+    const trResp = await fetch(trUrl);
+    const trData = await trResp.json();
+    const translated = trData?.responseData?.translatedText;
+    return {
+      text: translated
+        ? `🌐 *Translation (${targetLang}):*\n${translated}`
+        : `❌ Could not translate "${textToTranslate}".`,
+    };
+  }
 
-  let audioBuffer = null;
-  if (track.previewUrl) {
-    try {
-      const audioResp = await fetch(track.previewUrl);
-      if (audioResp.ok) {
-        const arrBuf = await audioResp.arrayBuffer();
-        if (arrBuf.byteLength > 0 && arrBuf.byteLength < 25 * 1024 * 1024) {
-          audioBuffer = Buffer.from(arrBuf);
+  if (provider === "play" || provider === "song" || provider === "music" || provider === "ytsearch") {
+    const searchResp = await fetch(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&limit=3`
+    );
+    if (searchResp.ok) {
+      const searchData = await searchResp.json();
+      const first = searchData?.results?.[0];
+      if (first) {
+        const artworkUrl = first.artworkUrl100
+          ? String(first.artworkUrl100).replace("100x100bb", "600x600bb")
+          : null;
+        const lines = [
+          `🎶 *${provider.toUpperCase()} DETAILS*`,
+          `• *Track:* ${first.trackName || query}`,
+          `• *Artist:* ${first.artistName || "Unknown"}`,
+          `• *Album:* ${first.collectionName || "Single"}`,
+          first.releaseDate ? `• *Released:* ${String(first.releaseDate).slice(0, 10)}` : "",
+          first.previewUrl ? `• *Audio Stream:* ${first.previewUrl}` : "",
+          first.trackViewUrl ? `• *Link:* ${first.trackViewUrl}` : "",
+        ].filter(Boolean);
+
+        let audioBuffer = null;
+        if (provider !== "ytsearch" && first.previewUrl) {
+          try {
+            const audioResp = await fetch(first.previewUrl);
+            if (audioResp.ok) {
+              const arrBuf = await audioResp.arrayBuffer();
+              if (arrBuf.byteLength > 0) {
+                audioBuffer = Buffer.from(arrBuf);
+              }
+            }
+          } catch {
+            // fallback to URL or text details
+          }
         }
+
+        return {
+          text: lines.join("\n"),
+          imageUrl: artworkUrl,
+          audioBuffer,
+          audioUrl: provider !== "ytsearch" ? first.previewUrl || null : null,
+          title: `${first.trackName || query} - ${first.artistName || ""}`.trim(),
+        };
       }
-    } catch {
-      // ignore download error
     }
+    return { text: `🎵 No media track found right now for *${query}*. Please try another song title.` };
   }
 
-  return {
-    text: detailsText,
-    imageUrl: artworkUrl,
-    audioBuffer,
-  };
+  if (provider === "lyrics") {
+    const resp = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(query)}`);
+    if (resp.ok) {
+      const list = await resp.json();
+      const top = Array.isArray(list) ? list[0] : null;
+      const plain = top?.plainLyrics ? String(top.plainLyrics).slice(0, 1400) : "";
+      if (plain) {
+        return { text: `🎤 *Lyrics — ${top.trackName || query}*\n\n${plain}` };
+      }
+    }
+    return { text: `🎤 Lyrics not found for *${query}*.` };
+  }
+
+  if (provider === "news") {
+    const resp = await fetch(
+      `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(query)}&tags=story&hitsPerPage=5`
+    );
+    if (resp.ok) {
+      const data = await resp.json();
+      const hits = (data?.hits || []).slice(0, 5);
+      if (hits.length) {
+        return {
+          text: `📰 *Top News / Stories for "${query}":*\n\n${hits
+            .map((h, i) => `${i + 1}. *${h.title || "Story"}*\n   🔗 ${h.url || `https://news.ycombinator.com/item?id=${h.objectID}`}`)
+            .join("\n\n")}`,
+        };
+      }
+    }
+    return { text: `📰 No recent news found for *${query}*.` };
+  }
+
+  return { text: `🔎 Search completed for *${query}*.` };
 }
 
 function buildScaryHackerTagAll(groupMeta, customNote = "") {
@@ -335,14 +533,16 @@ function buildScaryHackerTagAll(groupMeta, customNote = "") {
   if (!participants.length) return null;
 
   const nowTime = new Date().toLocaleTimeString("en-GB", { hour12: false });
-  const skulls = ["💀", "☠️", "👾", "🕸️", "⚡", "🔥"];
+  const frontEmojis = ["💀", "☠️", "👾", "🕸️", "🩸", "⚡"];
+  const backEmojis = ["🔥", "💣", "🕷️", "⚠️", "😈", "🏴‍☠️"];
   const mentions = [];
 
   const lines = [
-    "💀🔥 *SYSTEM OVERRIDE — DANGER TAGALL* 🔥💀",
-    `🕒 *TIME:*  ${nowTime}   |   👥 *TARGETS:*  ${participants.length}`,
-    customNote ? `🧨 *ALERT:*  ${customNote}` : "🧨 *STATUS:*  HACKER RADAR LOCKED ALL MEMBERS",
-    "══════════════════════════════════",
+    "💀☠️ *DARK HACKER TAGALL SYSTEM* ☠️💀",
+    `🕒 *TIME:*  ${nowTime}   |   🎯 *COUNT:*  ${participants.length}`,
+    customNote ? `🧨 *MSG:*  ${customNote}` : "🧨 *ALERT:*  ROOT SHELL LOCKED ON GROUP",
+    "════════════════════════════════════",
+    "",
   ];
 
   participants.forEach((p, i) => {
@@ -350,12 +550,14 @@ function buildScaryHackerTagAll(groupMeta, customNote = "") {
     const num = normalizeJidUser(jid);
     if (!jid || !num) return;
     mentions.push(jid);
-    const icon = skulls[i % skulls.length];
-    lines.push(`${icon} *${String(i + 1).padStart(2, "0")}.*   @${num}   🕒 _${nowTime}_`);
+    const fEmoji = frontEmojis[i % frontEmojis.length];
+    const bEmoji = backEmojis[i % backEmojis.length];
+    lines.push(`${fEmoji} *${String(i + 1).padStart(2, "0")}.*   @${num}   🕒 _${nowTime}_   ${bEmoji}`);
+    lines.push("");
   });
 
-  lines.push("══════════════════════════════════");
-  lines.push("😈 *بھاگو نہیں، ریڈار آن ہے!*");
+  lines.push("════════════════════════════════════");
+  lines.push("☠️ *کوئی نہیں بچے گا — سسٹم آن ہے!* ☠️");
 
   return { text: lines.join("\n"), mentions };
 }
@@ -438,82 +640,72 @@ function cacheMessageForAntiDelete(msg) {
   }
 }
 
-function normalizePhone(input) {
-  return String(input || "").replace(/[^0-9]/g, "");
+async function sendVoiceNoteIfPresent(sock, chatId, result, msg) {
+  if (!result || !result.audio || typeof sock.sendMessage !== "function") return;
+  await sock.sendMessage(
+    chatId,
+    {
+      audio: result.audio,
+      mimetype: result.mimetype || "audio/mpeg",
+      ptt: result.ptt !== undefined ? Boolean(result.ptt) : true,
+      mentions: Array.isArray(result.mentions) ? result.mentions : undefined,
+    },
+    { quoted: msg }
+  );
 }
 
-function normalizeJidUser(jid = "") {
-  return String(jid).split(":")[0].split("@")[0].replace(/[^0-9]/g, "");
-}
+async function handleIncomingMessage({
+  text,
+  senderId,
+  chatId,
+  isGroup = false,
+  isOwner = false,
+  isAdmin = false,
+  groupMeta = {},
+  quotedMsg = null,
+  hasMedia = false,
+  mediaType = null,
+  sessionNumber = "",
+  receivedAt = Date.now(),
+}) {
+  const senderNum = normalizeJidUser(senderId);
+  const state = store.getState();
 
-function getConnectedSessionCount() {
-  return connectedNumbers.size;
-}
-
-function getActiveSessionNumbers() {
-  return Array.from(connectedNumbers);
-}
-
-async function requestRealWhatsAppPairingCode(phoneNumber) {
-  const cleanNumber = normalizePhone(phoneNumber);
-  if (cleanNumber.length < 8 || cleanNumber.length > 15) {
-    throw new Error("Enter a valid WhatsApp phone number with country code (8 to 15 digits).");
+  if ((state.mode || "PUBLIC").toUpperCase() === "PRIVATE" && !isOwner) {
+    return { handled: true, type: "silent" };
   }
 
-  const now = Date.now();
-  const lastReq = pairRateLimit.get(cleanNumber) || 0;
-  if (now - lastReq < 15000) {
-    throw new Error("Please wait 15 seconds before requesting another pairing code.");
+  const parsed = parseCommand(text, state.prefix || ".");
+  if (!parsed) {
+    return { handled: false };
   }
-  pairRateLimit.set(cleanNumber, now);
 
-  const baileys = require("@whiskeysockets/baileys");
-  const makeWASocket = baileys.default || baileys.makeWASocket;
-  const { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason } = baileys;
-
-  const sessionDir = path.join(SESSIONS_ROOT, cleanNumber);
-  fs.mkdirSync(sessionDir, { recursive: true });
-  const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
-  const { version } = await fetchLatestBaileysVersion();
-
-  const sock = makeWASocket({
-    version,
-    auth: state,
-    printQRInTerminal: false,
-    browser: ["Ubuntu", "Chrome", "20.0.04"],
+  return execute100Command({
+    command: parsed.command,
+    args: parsed.args,
+    rawArgs: parsed.rawArgs,
+    chatId,
+    senderId,
+    senderNum,
+    isGroup,
+    isOwner,
+    isAdmin,
+    groupMeta,
+    quotedMsg,
+    hasMedia,
+    mediaType,
+    store,
+    runtime: {
+      startTime,
+      receivedAt,
+      sessionNumber,
+      ownerNumber: config.ownerNumber,
+      socketConnected: connectedNumbers.size > 0,
+      getConnectedSessionCount,
+      getActiveSessionNumbers,
+      lastError: lastConnectionError,
+    },
   });
-
-  activeSockets.set(cleanNumber, sock);
-  await attachSocketEvents(sock, cleanNumber);
-  sock.ev.on("creds.update", saveCreds);
-
-  sock.ev.on("connection.update", (update) => {
-    const { connection, lastDisconnect } = update || {};
-    if (connection === "open") {
-      connectedNumbers.add(cleanNumber);
-      lastConnectionError = null;
-    } else if (connection === "close") {
-      connectedNumbers.delete(cleanNumber);
-      const code = lastDisconnect?.error?.output?.statusCode || lastDisconnect?.error?.statusCode;
-      if (code !== DisconnectReason?.loggedOut && sock.authState?.creds?.registered) {
-        setTimeout(() => {
-          requestRealWhatsAppPairingCode(cleanNumber).catch(() => {});
-        }, 2500);
-      }
-    }
-  });
-
-  if (sock.authState?.creds?.registered) {
-    return "ALREADY_CONNECTED";
-  }
-
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  const rawCode = await sock.requestPairingCode(cleanNumber);
-  const cleanCode = String(rawCode || "").replace(/[^A-Z0-9]/gi, "").toUpperCase();
-  if (!cleanCode) {
-    throw new Error("WhatsApp did not return a pairing code.");
-  }
-  return cleanCode.length === 8 ? `${cleanCode.slice(0, 4)}-${cleanCode.slice(4)}` : cleanCode;
 }
 
 async function attachSocketEvents(sock, cleanNumber) {
@@ -525,12 +717,10 @@ async function attachSocketEvents(sock, cleanNumber) {
         const chatId = msg.key.remoteJid;
         if (!chatId || chatId === "status@broadcast") continue;
 
-        // اینٹی ڈیلیٹ کے لیے پیغام محفوظ کریں
         if (!msg.message.protocolMessage) {
           cacheMessageForAntiDelete(msg);
         }
 
-        // ڈیلیٹ شدہ پیغام پکڑیں
         if (msg.message.protocolMessage?.type === 0 && antiDeleteEnabled) {
           const deletedId = msg.message.protocolMessage.key?.id;
           const archived = messageArchive.get(`${chatId}:${deletedId}`);
@@ -578,8 +768,7 @@ async function attachSocketEvents(sock, cleanNumber) {
         const configuredOwner = normalizeJidUser(config.ownerNumber || cleanNumber);
         const isOwner = Boolean(msg.key.fromMe || (senderNum && senderNum === configuredOwner));
 
-        const currentMode = (state.mode || "PUBLIC").toUpperCase();
-        if (currentMode === "PRIVATE" && !isOwner) {
+        if ((state.mode || "PUBLIC").toUpperCase() === "PRIVATE" && !isOwner) {
           continue;
         }
 
@@ -587,6 +776,13 @@ async function attachSocketEvents(sock, cleanNumber) {
         const nowTs = Date.now();
         if (nowTs - (userCommandCooldown.get(cdKey) || 0) < 350) continue;
         userCommandCooldown.set(cdKey, nowTs);
+
+        if (state.toggles?.autoread && typeof sock.readMessages === "function") {
+          await sock.readMessages([msg.key]).catch(() => {});
+        }
+        if (state.toggles?.autotyping && typeof sock.sendPresenceUpdate === "function") {
+          await sock.sendPresenceUpdate("composing", chatId).catch(() => {});
+        }
 
         const { text, hasMedia, mediaType, quotedMsg } = extractTextAndMedia(msg);
         if (!text.trim() && !hasMedia) continue;
@@ -607,7 +803,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
         }
 
-        // اینٹی لنک چیک (1 وارننگ، دوسری بار کک)
+        // اینٹی لنک (1 وارننگ، دوسری بار کک)
         if (isGroup && antiLinkEnabled && !isAdmin && !isOwner && trimmedText) {
           const hasLink = /(https?:\/\/|www\.|chat\.whatsapp\.com\/|t\.me\/|tiktok\.com\/|youtube\.com\/|youtu\.be\/)/i.test(
             trimmedText
@@ -638,77 +834,35 @@ async function attachSocketEvents(sock, cleanNumber) {
         }
 
         const prefix = state.prefix || ".";
-        const parsed = parseCommand(trimmedText, prefix);
+        const parsedDirect = parseCommand(trimmedText, prefix);
 
-        if (parsed) {
-          const cmd = parsed.command;
-          const emoji = COMMAND_REACTIONS[cmd] || "⚡";
-          await sendReactionEmoji(sock, chatId, msg.key, emoji);
+        if (parsedDirect) {
+          const cmdEmoji = COMMAND_REACTIONS[parsedDirect.command] || "⚡";
+          await sendReactionEmoji(sock, chatId, msg.key, cmdEmoji);
 
-          if (cmd === "react") {
+          if (parsedDirect.command === "react") {
             const targetKey = quotedMsg?.key || msg.key;
-            await sendReactionEmoji(sock, chatId, targetKey, parsed.args[0] || "⚡");
+            await sendReactionEmoji(sock, chatId, targetKey, parsedDirect.args[0] || "⚡");
             continue;
           }
 
-          if (cmd === "menu") {
-            await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
-            continue;
-          }
-
-          if (cmd === "owner") {
-            await sendLocalAudioFile(sock, chatId, OWNER_AUDIO, msg, false);
-            continue;
-          }
-
-          if (cmd === "me") {
+          if (parsedDirect.command === "me") {
             await sendLocalAudioFile(sock, chatId, ME_AUDIO, msg, false);
             continue;
           }
 
-          if (cmd === "mail") {
+          if (parsedDirect.command === "mail") {
             await sendLocalAudioFile(sock, chatId, SINGLE_MAIL_AUDIO, msg, false);
             continue;
           }
 
-          if (cmd === "song") {
-            if (!parsed.rawArgs) {
-              await sock.sendMessage(chatId, { text: "🎶 گانے کا نام لکھیں، مثلاً: `.song laal pari`" }, { quoted: msg });
-              continue;
-            }
-            const songRes = await fetchSongWithMedia(parsed.rawArgs);
-            if (songRes.imageUrl) {
-              await sock
-                .sendMessage(chatId, { image: { url: songRes.imageUrl }, caption: songRes.text }, { quoted: msg })
-                .catch(async () => {
-                  await sock.sendMessage(chatId, { text: songRes.text }, { quoted: msg }).catch(() => {});
-                });
-            } else {
-              await sock.sendMessage(chatId, { text: songRes.text }, { quoted: msg }).catch(() => {});
-            }
-
-            if (songRes.audioBuffer) {
-              await sock
-                .sendMessage(chatId, { audio: songRes.audioBuffer, mimetype: "audio/mp4", ptt: false }, { quoted: msg })
-                .catch(async () => {
-                  await sock.sendMessage(chatId, { text: "⚠️ آڈیو فائل واٹس ایپ پر بھیجنے میں مسئلہ آیا۔" }, { quoted: msg });
-                });
-            }
-            continue;
-          }
-
-          if (cmd === "s" || cmd === "as") {
-            await createStickerFromMessage(sock, chatId, msg, quotedMsg);
-            continue;
-          }
-
-          if (cmd === "vv") {
+          if (parsedDirect.command === "vv") {
             await openViewOnceMedia(sock, chatId, msg, quotedMsg);
             continue;
           }
 
-          if (cmd === "antidelete") {
-            const sub = (parsed.args[0] || "").toLowerCase();
+          if (parsedDirect.command === "antidelete") {
+            const sub = (parsedDirect.args[0] || "").toLowerCase();
             if (sub === "on") {
               antiDeleteEnabled = true;
               await sock.sendMessage(chatId, { text: "🛡️ *Anti-Delete ON* کر دیا گیا ہے۔" }, { quoted: msg });
@@ -725,8 +879,8 @@ async function attachSocketEvents(sock, cleanNumber) {
             continue;
           }
 
-          if (cmd === "antilink") {
-            const sub = (parsed.args[0] || "").toLowerCase();
+          if (parsedDirect.command === "antilink") {
+            const sub = (parsedDirect.args[0] || "").toLowerCase();
             if (sub === "on") {
               antiLinkEnabled = true;
               await sock.sendMessage(chatId, { text: "🔗 *Anti-Link ON* کر دیا گیا ہے (1 وارننگ، دوسری بار کک)۔" }, { quoted: msg });
@@ -743,38 +897,42 @@ async function attachSocketEvents(sock, cleanNumber) {
             continue;
           }
 
-          if (cmd === "mode") {
-            const sub = (parsed.args[0] || "").toLowerCase();
-            if (sub === "private" || sub === "public") {
+          if (parsedDirect.command === "mode") {
+            const sub = (parsedDirect.args[0] || "").toLowerCase();
+            if ((sub === "private" || sub === "public") && typeof store.setMode === "function") {
               store.setMode(sub.toUpperCase());
               await sock.sendMessage(chatId, { text: `⚙️ Bot mode اب *${sub.toUpperCase()}* ہو گیا ہے۔` }, { quoted: msg });
             } else {
-              await sock.sendMessage(chatId, { text: `⚙️ موجودہ موڈ: *${currentMode}*۔ استعمال: \`.mode public/private\`` }, { quoted: msg });
+              await sock.sendMessage(
+                chatId,
+                { text: `⚙️ موجودہ موڈ: *${(state.mode || "PUBLIC").toUpperCase()}*۔ استعمال: \`.mode public/private\`` },
+                { quoted: msg }
+              );
             }
             continue;
           }
 
-          if (cmd === "tagall") {
+          if (parsedDirect.command === "tagall") {
             if (!isGroup) {
               await sock.sendMessage(chatId, { text: "👥 یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
               continue;
             }
-            const tagData = buildScaryHackerTagAll(groupMeta, parsed.rawArgs);
+            const tagData = buildScaryHackerTagAll(groupMeta, parsedDirect.rawArgs);
             if (tagData) {
               await sock.sendMessage(chatId, { text: tagData.text, mentions: tagData.mentions }, { quoted: msg });
             }
             continue;
           }
 
-          if (cmd === "donthack") {
+          if (parsedDirect.command === "donthack") {
             await sendFunnyDontHackSequence(sock, chatId, msg);
             continue;
           }
 
-          if (cmd === "pair") {
-            const targetPhone = normalizePhone(parsed.rawArgs || senderNum);
+          if (parsedDirect.command === "pair") {
+            const targetPhone = normalizePhone(parsedDirect.rawArgs || senderNum);
             if (!targetPhone || targetPhone.length < 8 || targetPhone.length > 15) {
-              await sock.sendMessage(chatId, { text: "🔐 نمبر لکھیں، مثلاً: `.pair 923001234567`" }, { quoted: msg });
+              await sock.sendMessage(chatId, { text: "🔐 استعمال: `.pair 923001234567`" }, { quoted: msg });
               continue;
             }
             try {
@@ -784,7 +942,7 @@ async function attachSocketEvents(sock, cleanNumber) {
                 {
                   text:
                     code === "ALREADY_CONNECTED"
-                      ? `✅ *+${targetPhone}* پہلے سے کنیکٹ ہے۔`
+                      ? `✅ *+${targetPhone}* پہلے سے منسلک ہے۔`
                       : `🔐 *Pairing Code* (+${targetPhone}):\n*${code}*`,
                 },
                 { quoted: msg }
@@ -794,58 +952,246 @@ async function attachSocketEvents(sock, cleanNumber) {
             }
             continue;
           }
+        }
 
-          // نامعلوم کمانڈ پر واضح پیغام
-          const knownCmds = new Set([
-            ...Object.keys(COMMAND_REACTIONS),
-            ...(ALL_100_COMMANDS || []).map((c) => String(c || "").toLowerCase()),
-          ]);
-          const handled = await execute100Command({
-            command: cmd,
-            args: parsed.args,
-            rawArgs: parsed.rawArgs,
-            chatId,
-            senderId,
-            senderNum,
-            isGroup,
-            isOwner,
-            isAdmin,
-            groupMeta,
-            quotedMsg,
-            hasMedia,
-            mediaType,
-            store,
-            runtime: {
-              startTime,
-              receivedAt: Date.now(),
-              sessionNumber: cleanNumber,
-              ownerNumber: config.ownerNumber,
-              socketConnected: connectedNumbers.size > 0,
-              getConnectedSessionCount,
-              getActiveSessionNumbers,
-              lastError: lastConnectionError,
+        const result = await handleIncomingMessage({
+          text: trimmedText,
+          senderId,
+          chatId,
+          isGroup,
+          isOwner,
+          isAdmin,
+          groupMeta,
+          quotedMsg,
+          hasMedia,
+          mediaType,
+          sessionNumber: cleanNumber,
+          receivedAt: Date.now(),
+        });
+
+        if (!result || !result.handled || result.type === "silent") continue;
+
+        if (state.toggles?.autoreact && typeof sock.sendMessage === "function") {
+          await sock.sendMessage(chatId, { react: { text: "⚡", key: msg.key } }).catch(() => {});
+        }
+
+        if (result.type === "menu") {
+          const contextInfo = buildForwardedChannelContext();
+          const captionWithChannel = config.officialChannelUrl
+            ? `${result.text}\n\n📢 *Channel:* ${config.officialChannelUrl}`
+            : result.text;
+
+          if (config.officialDpUrl && typeof sock.sendMessage === "function") {
+            await sock
+              .sendMessage(
+                chatId,
+                {
+                  image: { url: config.officialDpUrl },
+                  caption: captionWithChannel,
+                  contextInfo,
+                },
+                { quoted: msg }
+              )
+              .catch(async () => {
+                await sock.sendMessage(chatId, { text: captionWithChannel, contextInfo }, { quoted: msg });
+              });
+          } else if (typeof sock.sendMessage === "function") {
+            await sock.sendMessage(chatId, { text: captionWithChannel, contextInfo }, { quoted: msg });
+          }
+
+          await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
+          await sendVoiceNoteIfPresent(sock, chatId, result, msg);
+          continue;
+        }
+
+        if (result.type === "owner_with_audio") {
+          if (result.text && typeof sock.sendMessage === "function") {
+            await sock.sendMessage(
+              chatId,
+              { text: result.text, contextInfo: buildForwardedChannelContext() },
+              { quoted: msg }
+            );
+          }
+          await sendLocalAudioFile(sock, chatId, OWNER_AUDIO, msg, false);
+          await sendVoiceNoteIfPresent(sock, chatId, result, msg);
+          continue;
+        }
+
+        if (result.type === "audio") {
+          if (result.audio) {
+            await sendVoiceNoteIfPresent(sock, chatId, result, msg);
+          } else if (result.text && typeof sock.sendMessage === "function") {
+            await sock.sendMessage(chatId, { text: result.text }, { quoted: msg });
+          }
+          continue;
+        }
+
+        if (result.type === "media_process") {
+          await processMediaCommand(sock, chatId, msg, result);
+          continue;
+        }
+
+        if (result.type === "search_query") {
+          const out = await executeSearchOrMusic(result);
+          if (out.imageUrl && typeof sock.sendMessage === "function") {
+            await sock
+              .sendMessage(
+                chatId,
+                {
+                  image: { url: out.imageUrl },
+                  caption: out.text || "",
+                  contextInfo: buildForwardedChannelContext(),
+                },
+                { quoted: msg }
+              )
+              .catch(async () => {
+                if (out.text) {
+                  await sock.sendMessage(chatId, { text: out.text, contextInfo: buildForwardedChannelContext() }, { quoted: msg });
+                }
+              });
+          } else if (out.text && typeof sock.sendMessage === "function") {
+            await sock.sendMessage(chatId, { text: out.text, contextInfo: buildForwardedChannelContext() }, { quoted: msg });
+          }
+
+          if (out.audioBuffer && typeof sock.sendMessage === "function") {
+            await sock
+              .sendMessage(
+                chatId,
+                {
+                  audio: out.audioBuffer,
+                  mimetype: "audio/mp4",
+                  ptt: false,
+                  contextInfo: buildForwardedChannelContext(),
+                },
+                { quoted: msg }
+              )
+              .catch(() => {});
+          } else if (out.audioUrl && typeof sock.sendMessage === "function") {
+            await sock
+              .sendMessage(
+                chatId,
+                {
+                  audio: { url: out.audioUrl },
+                  mimetype: "audio/mp4",
+                  ptt: false,
+                  contextInfo: buildForwardedChannelContext(),
+                },
+                { quoted: msg }
+              )
+              .catch(() => {});
+          }
+          continue;
+        }
+
+        if (result.type === "shortlink_request" && result.url) {
+          try {
+            const resp = await fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(result.url)}`);
+            const shortUrl = await resp.text();
+            await sock.sendMessage(chatId, { text: `🔗 *Shortened URL:* ${shortUrl}` }, { quoted: msg });
+          } catch {
+            await sock.sendMessage(chatId, { text: "❌ Could not shorten URL right now." }, { quoted: msg });
+          }
+          continue;
+        }
+
+        if (result.type === "profile_pic" && result.targetJid && typeof sock.profilePictureUrl === "function") {
+          try {
+            const picUrl = await sock.profilePictureUrl(result.targetJid, "image");
+            await sock.sendMessage(chatId, { image: { url: picUrl }, caption: result.text }, { quoted: msg });
+          } catch {
+            await sock.sendMessage(chatId, { text: "⚠️ Profile picture is private or unavailable." }, { quoted: msg });
+          }
+          continue;
+        }
+
+        if (result.type === "logout_session" && result.phoneNumber) {
+          const targetClean = normalizePhone(result.phoneNumber);
+          const targetSock = activeSockets.get(targetClean);
+          if (targetSock) {
+            try {
+              if (typeof targetSock.logout === "function") await targetSock.logout();
+              targetSock.ev.removeAllListeners();
+              targetSock.end(undefined);
+            } catch {
+              // ignore logout error
+            }
+            activeSockets.delete(targetClean);
+            connectedNumbers.delete(targetClean);
+          }
+          fs.rmSync(path.join(SESSIONS_ROOT, targetClean), { recursive: true, force: true });
+          await sock.sendMessage(chatId, { text: `🚪 Session *+${targetClean}* logged out and removed.` }, { quoted: msg });
+          continue;
+        }
+
+        if (result.type === "request_pairing" && result.phoneNumber) {
+          try {
+            const code = await requestRealWhatsAppPairingCode(result.phoneNumber);
+            await sock.sendMessage(chatId, { text: `🔐 Pairing code for +${result.phoneNumber}: *${code}*` }, { quoted: msg });
+          } catch (err) {
+            await sock.sendMessage(chatId, { text: `❌ Pairing failed: ${err.message}` }, { quoted: msg });
+          }
+          continue;
+        }
+
+        if (result.type === "delete_message" && result.targetKey && typeof sock.sendMessage === "function") {
+          await sock.sendMessage(chatId, { delete: result.targetKey }).catch(() => {});
+          continue;
+        }
+
+        if (result.type === "group_participant_action" && isGroup && typeof sock.groupParticipantsUpdate === "function") {
+          const opMap = { kick: "remove", add: "add", promote: "promote", demote: "demote" };
+          await sock.groupParticipantsUpdate(chatId, [result.participantJid], opMap[result.action]).catch(() => {});
+        }
+
+        if (result.type === "group_announcement" && isGroup && typeof sock.groupSettingUpdate === "function") {
+          await sock.groupSettingUpdate(chatId, result.announce ? "announcement" : "not_announcement").catch(() => {});
+        }
+
+        if (result.type === "group_set_name" && isGroup && typeof sock.groupUpdateSubject === "function") {
+          await sock.groupUpdateSubject(chatId, result.subject).catch(() => {});
+        }
+
+        if (result.type === "group_set_desc" && isGroup && typeof sock.groupUpdateDescription === "function") {
+          await sock.groupUpdateDescription(chatId, result.description).catch(() => {});
+        }
+
+        if (result.type === "group_invite" && isGroup && typeof sock.groupInviteCode === "function") {
+          const inv = await sock.groupInviteCode(chatId);
+          await sock.sendMessage(chatId, { text: `🔗 Group Link: https://chat.whatsapp.com/${inv}` }, { quoted: msg });
+          continue;
+        }
+
+        if (result.type === "group_revoke" && isGroup && typeof sock.groupRevokeInvite === "function") {
+          const inv = await sock.groupRevokeInvite(chatId);
+          await sock.sendMessage(chatId, { text: `♻️ New Group Link: https://chat.whatsapp.com/${inv}` }, { quoted: msg });
+          continue;
+        }
+
+        if (result.type === "poll_create" && isGroup && typeof sock.sendMessage === "function") {
+          await sock.sendMessage(chatId, {
+            poll: {
+              name: result.question,
+              values: result.options,
+              selectableCount: 1,
             },
           });
+          continue;
+        }
 
-          if (!handled || handled.handled === false || !knownCmds.has(cmd)) {
-            await sock.sendMessage(
-              chatId,
-              { text: `❓ کمانڈ *${prefix}${cmd}* اس بوٹ میں موجود نہیں ہے۔ کمانڈز دیکھنے کے لیے \`.menu\` لکھیں۔` },
-              { quoted: msg }
-            );
-            continue;
-          }
+        if (result.type === "image_url" && result.url && typeof sock.sendMessage === "function") {
+          await sock.sendMessage(chatId, { image: { url: result.url }, caption: result.caption || "" }, { quoted: msg });
+          continue;
+        }
 
-          if (handled.text) {
-            await sock.sendMessage(
-              chatId,
-              {
-                text: handled.text,
-                mentions: Array.isArray(handled.mentions) ? handled.mentions : undefined,
-              },
-              { quoted: msg }
-            );
-          }
+        if (result.text && typeof sock.sendMessage === "function") {
+          await sock.sendMessage(
+            chatId,
+            {
+              text: result.text,
+              mentions: Array.isArray(result.mentions) ? result.mentions : undefined,
+            },
+            { quoted: msg }
+          );
         }
       } catch (err) {
         lastConnectionError = err?.message || String(err);
@@ -853,6 +1199,115 @@ async function attachSocketEvents(sock, cleanNumber) {
       }
     }
   });
+}
+
+async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}) {
+  const cleanNumber = normalizePhone(phoneNumber);
+  if (cleanNumber.length < 8 || cleanNumber.length > 15) {
+    throw new Error("Enter a valid WhatsApp phone number with country code (8 to 15 digits).");
+  }
+
+  if (wantCode) {
+    const now = Date.now();
+    const lastReq = pairRateLimit.get(cleanNumber) || 0;
+    if (now - lastReq < 15000) {
+      throw new Error("Please wait 15 seconds before requesting another pairing code for this number.");
+    }
+    pairRateLimit.set(cleanNumber, now);
+  }
+
+  const baileys = require("@whiskeysockets/baileys");
+  const makeWASocket = baileys.default || baileys.makeWASocket;
+  const { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason } = baileys;
+
+  const existing = activeSockets.get(cleanNumber);
+  if (existing) {
+    try {
+      existing.ev.removeAllListeners();
+      existing.end(undefined);
+    } catch {
+      // ignore close error
+    }
+    activeSockets.delete(cleanNumber);
+    connectedNumbers.delete(cleanNumber);
+  }
+
+  const sessionDir = path.join(SESSIONS_ROOT, cleanNumber);
+  fs.mkdirSync(sessionDir, { recursive: true });
+
+  const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
+  const { version } = await fetchLatestBaileysVersion();
+
+  const sock = makeWASocket({
+    version,
+    auth: state,
+    printQRInTerminal: false,
+    browser: ["Ubuntu", "Chrome", "20.0.04"],
+  });
+
+  activeSockets.set(cleanNumber, sock);
+  await attachSocketEvents(sock, cleanNumber);
+  sock.ev.on("creds.update", saveCreds);
+
+  sock.ev.on("connection.update", (update) => {
+    const { connection, lastDisconnect } = update || {};
+    if (connection === "open") {
+      connectedNumbers.add(cleanNumber);
+      lastConnectionError = null;
+      console.log(`[ShahzadXMD] Session connected for +${cleanNumber}`);
+    } else if (connection === "close") {
+      connectedNumbers.delete(cleanNumber);
+      if (activeSockets.get(cleanNumber) === sock) {
+        activeSockets.delete(cleanNumber);
+      }
+      const code = lastDisconnect?.error?.output?.statusCode || lastDisconnect?.error?.statusCode;
+      lastConnectionError = lastDisconnect?.error?.message || `Disconnected (code ${code || "unknown"})`;
+      if (code !== DisconnectReason?.loggedOut && sock.authState?.creds?.registered) {
+        setTimeout(() => {
+          startOrPairWhatsAppSession(cleanNumber, { wantCode: false }).catch((err) => {
+            lastConnectionError = err.message;
+          });
+        }, 2000);
+      }
+    }
+  });
+
+  if (sock.authState?.creds?.registered) {
+    return "ALREADY_CONNECTED";
+  }
+
+  if (!wantCode) {
+    return "STARTED";
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const rawCode = await sock.requestPairingCode(cleanNumber);
+  const cleanCode = String(rawCode || "").replace(/[^A-Z0-9]/gi, "").toUpperCase();
+  if (!cleanCode) {
+    throw new Error("WhatsApp did not return a pairing code.");
+  }
+  return cleanCode.length === 8 ? `${cleanCode.slice(0, 4)}-${cleanCode.slice(4)}` : cleanCode;
+}
+
+async function requestRealWhatsAppPairingCode(phoneNumber) {
+  return startOrPairWhatsAppSession(phoneNumber, { wantCode: true });
+}
+
+function restoreSavedSessions() {
+  try {
+    const entries = fs.readdirSync(SESSIONS_ROOT, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const phone = normalizePhone(entry.name);
+      if (phone.length >= 8) {
+        startOrPairWhatsAppSession(phone, { wantCode: false }).catch((err) => {
+          lastConnectionError = err.message;
+        });
+      }
+    }
+  } catch (err) {
+    lastConnectionError = err.message;
+  }
 }
 
 function createWebServer() {
@@ -868,39 +1323,157 @@ function createWebServer() {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Shahzad Zakhmi 007 — Pairing</title>
+  <title>Shahzad Zakhmi 007 — WhatsApp Pairing</title>
   <style>
-    body { margin:0; min-height:100vh; font-family:Arial,sans-serif; background:#0b1020; color:#f8fafc; display:flex; align-items:center; justify-content:center; padding:20px; }
-    .card { width:100%; max-width:420px; background:#131b33; border:1px solid rgba(255,255,255,0.12); border-radius:18px; padding:24px; }
-    input { width:100%; box-sizing:border-box; padding:12px; border-radius:10px; border:1px solid rgba(255,255,255,0.16); background:#0b1020; color:#fff; margin-bottom:12px; }
-    button { width:100%; padding:12px; border:0; border-radius:10px; background:#2563eb; color:#fff; font-weight:bold; cursor:pointer; }
-    .out { margin-top:14px; padding:12px; border-radius:10px; background:#0b1020; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Arial, sans-serif;
+      background: radial-gradient(circle at top, #172554, #070b16 70%);
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 430px;
+      background: #11182e;
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 20px;
+      padding: 26px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(37, 99, 235, 0.22);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #7dd3fc;
+      font-size: 11px;
+      font-weight: bold;
+      margin-bottom: 10px;
+    }
+    h1 { margin: 0 0 6px; font-size: 22px; color: #ffffff; }
+    p { margin: 0 0 18px; color: #94a3b8; font-size: 13px; line-height: 1.5; }
+    input {
+      width: 100%;
+      padding: 13px 15px;
+      border-radius: 12px;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: #090e1c;
+      color: #fff;
+      font-size: 15px;
+      margin-bottom: 14px;
+      outline: none;
+    }
+    input:focus { border-color: #38bdf8; }
+    .btn-primary {
+      width: 100%;
+      padding: 13px;
+      border: 0;
+      border-radius: 12px;
+      background: linear-gradient(90deg, #2563eb, #0284c7);
+      color: #fff;
+      font-weight: bold;
+      font-size: 15px;
+      cursor: pointer;
+    }
+    .result {
+      margin-top: 18px;
+      padding: 14px;
+      border-radius: 12px;
+      background: #090e1c;
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      font-size: 14px;
+    }
+    .code-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .code {
+      font-size: 22px;
+      font-weight: bold;
+      letter-spacing: 3px;
+      color: #38bdf8;
+    }
+    .btn-copy {
+      padding: 9px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      background: rgba(56, 189, 248, 0.14);
+      color: #e0f2fe;
+      font-weight: bold;
+      font-size: 13px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
   </style>
 </head>
 <body>
   <div class="card">
-    <h2>Shahzad Zakhmi 007</h2>
-    <p>Enter phone with country code (e.g. 923001234567)</p>
+    <div class="badge">⚡ SHAHZAD XMD • PAIR PORTAL</div>
+    <h1>Shahzad Zakhmi 007</h1>
+    <p>Enter WhatsApp number with country code (e.g. 923001234567)</p>
     <input id="phone" type="tel" placeholder="923001234567" />
-    <button onclick="pairNow()">Generate Pairing Code</button>
-    <div id="out" class="out" style="display:none;"></div>
+    <button id="btn" class="btn-primary" onclick="pairNow()">Generate Pairing Code</button>
+    <div id="out" class="result" style="display:none;"></div>
   </div>
   <script>
+    async function copyCode(codeText) {
+      try {
+        await navigator.clipboard.writeText(codeText);
+        const copyBtn = document.getElementById("copyBtn");
+        if (copyBtn) copyBtn.textContent = "Copied ✓";
+      } catch {
+        const temp = document.createElement("textarea");
+        temp.value = codeText;
+        document.body.appendChild(temp);
+        temp.select();
+        document.execCommand("copy");
+        document.body.removeChild(temp);
+        const copyBtn = document.getElementById("copyBtn");
+        if (copyBtn) copyBtn.textContent = "Copied ✓";
+      }
+    }
+
     async function pairNow() {
       const phone = document.getElementById("phone").value.trim();
       const out = document.getElementById("out");
+      const btn = document.getElementById("btn");
       out.style.display = "block";
-      out.textContent = "Requesting...";
+      out.innerHTML = "Requesting pairing code...";
+      btn.disabled = true;
       try {
-        const r = await fetch("/api/pair", {
+        const res = await fetch("/api/pair", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ phoneNumber: phone })
+          body: JSON.stringify({ phone, phoneNumber: phone })
         });
-        const d = await r.json();
-        out.textContent = d.success ? (d.alreadyLinked ? "Already connected" : "Code: " + d.code) : (d.message || "Failed");
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          out.innerHTML = "Error: " + (data.message || data.error || "Failed");
+        } else if (data.alreadyLinked) {
+          out.innerHTML = "Status: Already connected ✓";
+        } else {
+          const codeVal = String(data.code || data.pairingCode || "");
+          out.innerHTML =
+            "<div>Pairing Code:</div>" +
+            "<div class='code-row'>" +
+              "<span class='code'>" + codeVal + "</span>" +
+              "<button id='copyBtn' class='btn-copy' onclick='copyCode(\"" + codeVal + "\")'>Copy Code</button>" +
+            "</div>";
+        }
       } catch (e) {
-        out.textContent = "Error: " + e.message;
+        out.innerHTML = "Network error: " + e.message;
+      } finally {
+        btn.disabled = false;
       }
     }
   </script>
@@ -913,9 +1486,10 @@ function createWebServer() {
     res.status(200).json({
       status: "ok",
       botName: st.botName,
+      ownerName: st.ownerName,
+      version: config.version,
       mode: st.mode,
-      antiDeleteEnabled,
-      antiLinkEnabled,
+      totalCommands: ALL_100_COMMANDS.length,
       connectedSessions: getConnectedSessionCount(),
       uptimeMs: Date.now() - startTime,
       lastError: lastConnectionError,
@@ -924,16 +1498,47 @@ function createWebServer() {
 
   app.post("/api/pair", async (req, res) => {
     try {
-      const phone = normalizePhone(req.body?.phoneNumber || req.body?.phone || "");
+      if (config.pairApiKey) {
+        const provided = String(req.headers["x-api-key"] || "");
+        if (provided !== config.pairApiKey) {
+          return res.status(401).json({ success: false, message: "Unauthorized pairing request." });
+        }
+      }
+
+      const rawPhone = req.body?.phoneNumber || req.body?.phone || "";
+      const phone = normalizePhone(rawPhone);
+      if (phone.length < 8 || phone.length > 15) {
+        return res.status(400).json({
+          success: false,
+          message: "Enter a valid WhatsApp number with country code (8 to 15 digits).",
+        });
+      }
+
       const code = await requestRealWhatsAppPairingCode(phone);
-      res.json({
+      if (code === "ALREADY_CONNECTED") {
+        return res.json({
+          success: true,
+          alreadyLinked: true,
+          pairingCode: null,
+          code: "CONNECTED",
+          connectedSessions: getConnectedSessionCount(),
+          message: "This WhatsApp account is already linked and active.",
+        });
+      }
+
+      return res.json({
         success: true,
-        alreadyLinked: code === "ALREADY_CONNECTED",
+        alreadyLinked: false,
+        pairingCode: code,
         code,
         connectedSessions: getConnectedSessionCount(),
+        message: "Pairing code generated. Enter it in WhatsApp > Linked Devices.",
       });
     } catch (err) {
-      res.status(400).json({ success: false, message: err.message });
+      return res.status(400).json({
+        success: false,
+        message: err.message || "Failed to generate pairing code.",
+      });
     }
   });
 
@@ -944,7 +1549,8 @@ if (require.main === module) {
   const PORT = process.env.PORT || config.port || 8080;
   const app = createWebServer();
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`${store.getState().botName} listening on port ${PORT}`);
+    console.log(`${store.getState().botName} backend listening on port ${PORT}`);
+    restoreSavedSessions();
   });
 }
 
@@ -954,7 +1560,9 @@ module.exports = {
   ALL_100_COMMANDS,
   buildMenuText,
   parseCommand,
+  handleIncomingMessage,
   createWebServer,
   requestRealWhatsAppPairingCode,
+  startOrPairWhatsAppSession,
   getConnectedSessionCount,
 };
