@@ -21,7 +21,12 @@ const activeSockets = new Map();
 const connectedNumbers = new Set();
 const pairRateLimit = new Map();
 const userCommandCooldown = new Map();
+const messageArchive = new Map();
+const linkWarningMap = new Map();
+
 let lastConnectionError = null;
+let antiDeleteEnabled = true;
+let antiLinkEnabled = false;
 
 const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
 const TEMP_ROOT = path.join(os.tmpdir(), "shahzad-007-media");
@@ -29,33 +34,29 @@ const MEDIA_FOLDER = path.join(process.cwd(), "bot/media");
 fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
 fs.mkdirSync(TEMP_ROOT, { recursive: true });
 
-// 109 اور 110 والی آڈیو فائلیں
 const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
 const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
-
-// .me اور .mail پر ایک ہی مقررہ آڈیو فائل
 const ME_AUDIO = "AUD-20261212-WA0093.opus";
 const SINGLE_MAIL_AUDIO = "AUD-20261212-WA0093.opus";
 
 const COMMAND_REACTIONS = {
   menu: "📜",
-  m: "📜",
   owner: "👑",
   me: "✨",
   mail: "💌",
   song: "🎶",
-  play: "🎵",
-  s: "🎨",
-  sticker: "🎨",
-  as: "🌟",
-  tagall: "📣",
-  kick: "🚫",
-  kickall: "🚫",
+  s: "🎭",
+  as: "👻",
+  tagall: "💀",
+  donthack: "👾",
+  vv: "👁️",
+  antidelete: "🛡️",
+  antilink: "🔗",
+  mode: "⚙️",
   pair: "🔐",
   react: "⚡",
 };
 
-// آٹو ریپیئر: غیر متوقع ایررز پر پورا پراسیس گرنے سے بچائیں
 process.on("uncaughtException", (err) => {
   lastConnectionError = `UncaughtException: ${err?.message || String(err)}`;
   console.error("[ShahzadXMD AutoRepair] uncaughtException:", lastConnectionError);
@@ -95,9 +96,24 @@ function parseCommand(rawText, prefix = store.getState().prefix || ".") {
   return { command, args, rawArgs, raw: trimmed };
 }
 
+function unwrapViewOnceMessage(messageObj) {
+  if (!messageObj || typeof messageObj !== "object") return messageObj;
+  if (messageObj.viewOnceMessageV2?.message) {
+    return unwrapViewOnceMessage(messageObj.viewOnceMessageV2.message);
+  }
+  if (messageObj.viewOnceMessageV2Extension?.message) {
+    return unwrapViewOnceMessage(messageObj.viewOnceMessageV2Extension.message);
+  }
+  if (messageObj.viewOnceMessage?.message) {
+    return unwrapViewOnceMessage(messageObj.viewOnceMessage.message);
+  }
+  return messageObj;
+}
+
 function extractTextAndMedia(msg) {
-  const m = msg?.message;
-  if (!m) return { text: "", hasMedia: false, mediaType: null, quotedMsg: null };
+  const rawM = msg?.message;
+  if (!rawM) return { text: "", hasMedia: false, mediaType: null, quotedMsg: null };
+  const m = unwrapViewOnceMessage(rawM);
 
   const contextInfo =
     m.extendedTextMessage?.contextInfo ||
@@ -105,9 +121,11 @@ function extractTextAndMedia(msg) {
     m.videoMessage?.contextInfo ||
     m.audioMessage?.contextInfo ||
     m.stickerMessage?.contextInfo ||
+    rawM.extendedTextMessage?.contextInfo ||
     null;
 
-  const quotedMsg = contextInfo?.quotedMessage
+  const quotedRaw = contextInfo?.quotedMessage ? unwrapViewOnceMessage(contextInfo.quotedMessage) : null;
+  const quotedMsg = quotedRaw
     ? {
         key: {
           remoteJid: msg.key.remoteJid,
@@ -118,7 +136,7 @@ function extractTextAndMedia(msg) {
           id: contextInfo.stanzaId,
           participant: contextInfo.participant,
         },
-        message: contextInfo.quotedMessage,
+        message: quotedRaw,
       }
     : null;
 
@@ -149,17 +167,18 @@ function extractTextAndMedia(msg) {
 }
 
 async function downloadBaileysMediaBuffer(messageObj) {
-  if (!messageObj) return null;
+  const unwrapped = unwrapViewOnceMessage(messageObj);
+  if (!unwrapped) return null;
   const baileys = require("@whiskeysockets/baileys");
   const { downloadContentFromMessage } = baileys;
   if (typeof downloadContentFromMessage !== "function") return null;
 
   const candidates = [
-    [messageObj.imageMessage, "image"],
-    [messageObj.videoMessage, "video"],
-    [messageObj.audioMessage, "audio"],
-    [messageObj.stickerMessage, "sticker"],
-    [messageObj.documentMessage, "document"],
+    [unwrapped.imageMessage, "image"],
+    [unwrapped.videoMessage, "video"],
+    [unwrapped.audioMessage, "audio"],
+    [unwrapped.stickerMessage, "sticker"],
+    [unwrapped.documentMessage, "document"],
   ];
 
   for (const [content, mediaKind] of candidates) {
@@ -191,402 +210,173 @@ async function convertBufferWithFfmpeg(inputBuffer, inExt, outExt, extraArgs = [
   }
 }
 
-async function processMediaCommand(sock, chatId, msg, result) {
-  const targetMessage = result.quotedMsg?.message || msg?.message;
-  let downloaded = null;
-  if (result.mediaBuffer && Buffer.isBuffer(result.mediaBuffer)) {
-    downloaded = { buffer: result.mediaBuffer, kind: result.mediaType || "image" };
-  } else {
-    downloaded = await downloadBaileysMediaBuffer(targetMessage);
-  }
-
+async function createStickerFromMessage(sock, chatId, msg, quotedMsg) {
+  const targetMessage = unwrapViewOnceMessage(quotedMsg?.message || msg?.message);
+  const downloaded = await downloadBaileysMediaBuffer(targetMessage);
   if (!downloaded || !downloaded.buffer?.length) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ Could not read media. Please send or reply directly to a photo, video, audio, or sticker." },
+      { text: "❌ تصویر یا ویڈیو کا ریپلائی کر کے `.s` لکھیں تاکہ اسٹیکر بن سکے۔" },
       { quoted: msg }
     );
     return;
   }
 
-  const tool = result.tool;
-  const buf = downloaded.buffer;
-
-  if (tool === "s" || tool === "sticker" || tool === "as") {
-    try {
-      const webpBuf = await convertBufferWithFfmpeg(
-        buf,
-        downloaded.kind === "video" ? "mp4" : "jpg",
-        "webp",
-        [
-          "-vf",
-          "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
-          "-vcodec",
-          "libwebp",
-          "-lossless",
-          "0",
-          "-compression_level",
-          "4",
-          "-q:v",
-          "75",
-          "-loop",
-          "0",
-          "-preset",
-          "default",
-          "-an",
-          "-vsync",
-          "0",
-        ]
-      );
-      await sock.sendMessage(chatId, { sticker: webpBuf }, { quoted: msg });
-    } catch {
-      // اگر ffmpeg دستیاب نہ ہو تو براہِ راست میڈیا بھیجیں تاکہ سیاہ/خالی بفر نہ جائے
-      if (downloaded.kind === "video") {
-        await sock.sendMessage(chatId, { video: buf, caption: "🎬 Media output" }, { quoted: msg }).catch(() => {});
-      } else {
-        await sock.sendMessage(chatId, { image: buf, caption: "🖼️ Sticker source image" }, { quoted: msg }).catch(() => {});
-      }
-    }
-    return;
-  }
-
-  if (tool === "toimg") {
-    try {
-      const pngBuf = await convertBufferWithFfmpeg(buf, "webp", "png");
-      await sock.sendMessage(chatId, { image: pngBuf, caption: "🖼️ Sticker converted to image" }, { quoted: msg });
-    } catch {
-      await sock.sendMessage(chatId, { image: buf, caption: "🖼️ Image output" }, { quoted: msg });
-    }
-    return;
-  }
-
-  if (tool === "tomp3") {
-    try {
-      const mp3Buf = await convertBufferWithFfmpeg(buf, downloaded.kind === "video" ? "mp4" : "ogg", "mp3", [
-        "-vn",
-        "-ab",
-        "128k",
-      ]);
-      await sock.sendMessage(
-        chatId,
-        { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false },
-        { quoted: msg }
-      );
-    } catch {
-      await sock.sendMessage(chatId, { text: "❌ Could not convert media to MP3." }, { quoted: msg });
-    }
-    return;
-  }
-
-  if (tool === "tomp4") {
-    try {
-      const mp4Buf = await convertBufferWithFfmpeg(buf, "webp", "mp4", [
-        "-movflags",
-        "faststart",
-        "-pix_fmt",
-        "yuv420p",
-        "-vf",
-        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-      ]);
-      await sock.sendMessage(chatId, { video: mp4Buf, caption: "🎬 Converted to MP4" }, { quoted: msg });
-    } catch {
-      await sock.sendMessage(chatId, { text: "❌ Could not convert sticker/media to MP4." }, { quoted: msg });
-    }
-    return;
-  }
-
-  if (tool === "crop" || tool === "resize" || tool === "blur" || tool === "take") {
-    try {
-      const vf =
-        tool === "blur"
-          ? "gblur=sigma=12"
-          : tool === "crop"
-          ? "crop=iw*0.8:ih*0.8"
-          : "scale=640:640:force_original_aspect_ratio=decrease";
-      const outImg = await convertBufferWithFfmpeg(buf, downloaded.kind === "sticker" ? "webp" : "jpg", "jpg", [
-        "-vf",
-        vf,
-      ]);
-      await sock.sendMessage(chatId, { image: outImg, caption: `🎨 Applied *${tool}*` }, { quoted: msg });
-    } catch {
-      await sock.sendMessage(chatId, { image: buf, caption: `🎨 Processed with *${tool}*` }, { quoted: msg });
-    }
+  const inExt = downloaded.kind === "video" ? "mp4" : "jpg";
+  try {
+    const webpBuf = await convertBufferWithFfmpeg(downloaded.buffer, inExt, "webp", [
+      "-vf",
+      "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
+      "-vcodec",
+      "libwebp",
+      "-lossless",
+      "0",
+      "-compression_level",
+      "4",
+      "-q:v",
+      "80",
+      "-loop",
+      "0",
+      "-preset",
+      "picture",
+      "-an",
+      "-vsync",
+      "0",
+    ]);
+    await sock.sendMessage(chatId, { sticker: webpBuf }, { quoted: msg });
+  } catch {
+    await sock.sendMessage(
+      chatId,
+      { text: "⚠️ سرور پر `ffmpeg` موجود یا فعال نہیں ہے، اس لیے اسٹیکر کنورٹ نہیں ہو سکا۔" },
+      { quoted: msg }
+    );
   }
 }
 
-async function executeSearchOrMusic(result) {
-  const provider = result.provider;
-  const query = result.query;
-
-  if (provider === "wiki") {
-    const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`;
-    const resp = await fetch(url, { headers: { "User-Agent": "ShahzadZakhmi007Bot/1.0" } });
-    if (!resp.ok) return { text: `❌ No Wikipedia summary found for *${query}*.` };
-    const data = await resp.json();
-    return {
-      text: `📚 *${data.title || query}*\n\n${data.extract || "No summary available."}${
-        data.content_urls?.desktop?.page ? `\n\n🔗 ${data.content_urls.desktop.page}` : ""
-      }`,
-    };
-  }
-
-  if (provider === "define") {
-    const word = encodeURIComponent(String(query).trim().split(/\s+/)[0]);
-    const resp = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${word}`);
-    if (!resp.ok) return { text: `❌ Definition not found for *${query}*.` };
-    const arr = await resp.json();
-    const def = arr?.[0]?.meanings?.[0]?.definitions?.[0]?.definition;
-    const partOfSpeech = arr?.[0]?.meanings?.[0]?.partOfSpeech || "";
-    return {
-      text: `📖 *${arr?.[0]?.word || query}* ${partOfSpeech ? `(${partOfSpeech})` : ""}\n• ${def || "No definition."}`,
-    };
-  }
-
-  if (provider === "weather") {
-    const geoResp = await fetch(
-      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=1`
+async function openViewOnceMedia(sock, chatId, msg, quotedMsg) {
+  const targetMessage = unwrapViewOnceMessage(quotedMsg?.message || msg?.message);
+  const downloaded = await downloadBaileysMediaBuffer(targetMessage);
+  if (!downloaded || !downloaded.buffer?.length) {
+    await sock.sendMessage(
+      chatId,
+      { text: "👁️ کسی View-Once تصویر، ویڈیو یا وائس نوٹ کا ریپلائی کر کے `.vv` لکھیں۔" },
+      { quoted: msg }
     );
-    const geo = await geoResp.json();
-    const place = geo?.results?.[0];
-    if (!place) return { text: `❌ Location not found for *${query}*.` };
-    const wResp = await fetch(
-      `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current_weather=true`
-    );
-    const w = await wResp.json();
-    const cw = w?.current_weather;
-    return {
-      text: [
-        `🌤️ *Weather in ${place.name}, ${place.country || ""}*`,
-        `• *Temperature:* ${cw?.temperature ?? "N/A"}°C`,
-        `• *Wind Speed:* ${cw?.windspeed ?? "N/A"} km/h`,
-      ].join("\n"),
-    };
+    return;
   }
 
-  if (provider === "translate") {
-    const parts = String(query).trim().split(/\s+/);
-    const targetLang = parts.length > 1 && /^[a-z]{2,5}$/i.test(parts[0]) ? parts[0].toLowerCase() : "ur";
-    const textToTranslate = targetLang === parts[0]?.toLowerCase() ? parts.slice(1).join(" ") : query;
-    const trUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
-      textToTranslate
-    )}&langpair=en|${encodeURIComponent(targetLang)}`;
-    const trResp = await fetch(trUrl);
-    const trData = await trResp.json();
-    const translated = trData?.responseData?.translatedText;
-    return {
-      text: translated
-        ? `🌐 *Translation (${targetLang}):*\n${translated}`
-        : `❌ Could not translate "${textToTranslate}".`,
-    };
+  if (downloaded.kind === "image") {
+    await sock.sendMessage(chatId, { image: downloaded.buffer, caption: "👁️ View-Once Image Opened" }, { quoted: msg });
+  } else if (downloaded.kind === "video") {
+    await sock.sendMessage(chatId, { video: downloaded.buffer, caption: "👁️ View-Once Video Opened" }, { quoted: msg });
+  } else if (downloaded.kind === "audio") {
+    await sock.sendMessage(
+      chatId,
+      { audio: downloaded.buffer, mimetype: "audio/ogg; codecs=opus", ptt: true },
+      { quoted: msg }
+    );
+  } else {
+    await sock.sendMessage(chatId, { text: "⚠️ اس View-Once میڈیا کو اوپن نہیں کیا جا سکا۔" }, { quoted: msg });
+  }
+}
+
+async function fetchSongWithMedia(query) {
+  const searchResp = await fetch(
+    `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&limit=1`
+  );
+  if (!searchResp.ok) {
+    return { text: `❌ *${query}* کے لیے گانا نہیں مل سکا۔` };
+  }
+  const searchData = await searchResp.json();
+  const track = searchData?.results?.[0];
+  if (!track) {
+    return { text: `🎵 *${query}* کے لیے کوئی نتیجہ نہیں ملا۔` };
   }
 
-  if (provider === "play" || provider === "song" || provider === "music" || provider === "ytsearch") {
-    const searchResp = await fetch(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&limit=3`
-    );
-    if (searchResp.ok) {
-      const searchData = await searchResp.json();
-      const first = searchData?.results?.[0];
-      if (first) {
-        const artworkUrl = first.artworkUrl100
-          ? String(first.artworkUrl100).replace("100x100bb", "600x600bb")
-          : null;
-        const lines = [
-          `🎶 *${provider.toUpperCase()} DETAILS*`,
-          `• *Track:* ${first.trackName || query}`,
-          `• *Artist:* ${first.artistName || "Unknown"}`,
-          `• *Album:* ${first.collectionName || "Single"}`,
-          first.releaseDate ? `• *Released:* ${String(first.releaseDate).slice(0, 10)}` : "",
-          first.previewUrl ? `• *Audio Stream:* ${first.previewUrl}` : "",
-          first.trackViewUrl ? `• *Link:* ${first.trackViewUrl}` : "",
-        ].filter(Boolean);
+  const artworkUrl = track.artworkUrl100
+    ? String(track.artworkUrl100).replace("100x100bb", "600x600bb")
+    : null;
 
-        let audioBuffer = null;
-        if (provider !== "ytsearch" && first.previewUrl) {
-          try {
-            const audioResp = await fetch(first.previewUrl);
-            if (audioResp.ok) {
-              const arrBuf = await audioResp.arrayBuffer();
-              if (arrBuf.byteLength > 0) {
-                audioBuffer = Buffer.from(arrBuf);
-              }
-            }
-          } catch {
-            // fallback to URL or text details
-          }
+  const detailsText = [
+    "🎶 *SONG DETAILS*",
+    `• *Title:* ${track.trackName || query}`,
+    `• *Artist:* ${track.artistName || "Unknown"}`,
+    `• *Album:* ${track.collectionName || "Single"}`,
+    track.releaseDate ? `• *Released:* ${String(track.releaseDate).slice(0, 10)}` : "",
+    track.trackViewUrl ? `• *Link:* ${track.trackViewUrl}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  let audioBuffer = null;
+  if (track.previewUrl) {
+    try {
+      const audioResp = await fetch(track.previewUrl);
+      if (audioResp.ok) {
+        const arrBuf = await audioResp.arrayBuffer();
+        if (arrBuf.byteLength > 0 && arrBuf.byteLength < 25 * 1024 * 1024) {
+          audioBuffer = Buffer.from(arrBuf);
         }
-
-        return {
-          text: lines.join("\n"),
-          imageUrl: artworkUrl,
-          audioBuffer,
-          audioUrl: provider !== "ytsearch" ? first.previewUrl || null : null,
-          title: `${first.trackName || query} - ${first.artistName || ""}`.trim(),
-        };
       }
-    }
-    return { text: `🎵 No media track found right now for *${query}*. Please try another song title.` };
-  }
-
-  if (provider === "lyrics") {
-    const resp = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(query)}`);
-    if (resp.ok) {
-      const list = await resp.json();
-      const top = Array.isArray(list) ? list[0] : null;
-      const plain = top?.plainLyrics ? String(top.plainLyrics).slice(0, 1400) : "";
-      if (plain) {
-        return { text: `🎤 *Lyrics — ${top.trackName || query}*\n\n${plain}` };
-      }
-    }
-    return { text: `🎤 Lyrics not found for *${query}*.` };
-  }
-
-  if (provider === "news") {
-    const resp = await fetch(
-      `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(query)}&tags=story&hitsPerPage=5`
-    );
-    if (resp.ok) {
-      const data = await resp.json();
-      const hits = (data?.hits || []).slice(0, 5);
-      if (hits.length) {
-        return {
-          text: `📰 *Top News / Stories for "${query}":*\n\n${hits
-            .map((h, i) => `${i + 1}. *${h.title || "Story"}*\n   🔗 ${h.url || `https://news.ycombinator.com/item?id=${h.objectID}`}`)
-            .join("\n\n")}`,
-        };
-      }
-    }
-    return { text: `📰 No recent news found for *${query}*.` };
-  }
-
-  return { text: `🔎 Search completed for *${query}*.` };
-}
-
-function checkModerationViolations({ text, chatId, senderNum, isGroup, isAdmin, isOwner }) {
-  if (!isGroup || isAdmin || isOwner || !text) return null;
-  const state = store.getState();
-  if (state.mode === "PRIVATE") return null;
-
-  if (state.toggles.antilink) {
-    const urls = text.match(/https?:\/\/[^\s]+|www\.[^\s]+|chat\.whatsapp\.com\/[^\s]+/gi) || [];
-    const disallowed = urls.filter((u) => {
-      const lower = u.toLowerCase();
-      return !state.allowedLinks.some((allow) => lower.includes(allow.toLowerCase()));
-    });
-    if (disallowed.length > 0) {
-      const warn = store.addWarning(chatId, senderNum, 3);
-      return {
-        reason: "antilink",
-        warnCount: warn.count,
-        warnLimit: warn.limit,
-        shouldKick: warn.exceeded,
-      };
+    } catch {
+      // ignore download error
     }
   }
 
-  if (state.toggles.antibadword && state.badWords.length > 0) {
-    const lower = text.toLowerCase();
-    const hit = state.badWords.find((w) => lower.includes(w));
-    if (hit) {
-      const warn = store.addWarning(chatId, senderNum, 3);
-      return {
-        reason: "antibadword",
-        word: hit,
-        warnCount: warn.count,
-        warnLimit: warn.limit,
-        shouldKick: warn.exceeded,
-      };
-    }
-  }
-
-  return null;
-}
-
-async function handleIncomingMessage({
-  text,
-  senderId,
-  chatId,
-  isGroup = false,
-  isOwner = false,
-  isAdmin = false,
-  groupMeta = {},
-  quotedMsg = null,
-  hasMedia = false,
-  mediaType = null,
-  sessionNumber = "",
-  receivedAt = Date.now(),
-}) {
-  const senderNum = normalizeJidUser(senderId);
-  const state = store.getState();
-
-  if (state.mode === "PRIVATE" && !isOwner) {
-    return { handled: true, type: "silent" };
-  }
-
-  const violation = checkModerationViolations({
-    text,
-    chatId,
-    senderNum,
-    isGroup,
-    isAdmin,
-    isOwner,
-  });
-
-  if (violation) {
-    return {
-      handled: true,
-      type: "moderation_alert",
-      to: chatId,
-      violation,
-      senderJid: senderId,
-      text: `🛡️ Moderation alert (${violation.reason}) for @${senderNum}. Warning ${violation.warnCount}/${violation.warnLimit}.`,
-      mentions: senderId ? [senderId] : [],
-    };
-  }
-
-  const parsed = parseCommand(text, state.prefix || ".");
-  if (!parsed) {
-    return { handled: false };
-  }
-
-  return execute100Command({
-    command: parsed.command,
-    args: parsed.args,
-    rawArgs: parsed.rawArgs,
-    chatId,
-    senderId,
-    senderNum,
-    isGroup,
-    isOwner,
-    isAdmin,
-    groupMeta,
-    quotedMsg,
-    hasMedia,
-    mediaType,
-    store,
-    runtime: {
-      startTime,
-      receivedAt,
-      sessionNumber,
-      ownerNumber: config.ownerNumber,
-      socketConnected: connectedNumbers.size > 0,
-      getConnectedSessionCount,
-      getActiveSessionNumbers,
-      lastError: lastConnectionError,
-    },
-  });
-}
-
-function buildForwardedChannelContext() {
   return {
-    forwardingScore: 999,
-    isForwarded: true,
-    forwardedNewsletterMessageInfo: {
-      newsletterJid: config.channelJid || "120363431725172035@newsletter",
-      newsletterName: config.botName || "Shahzad Zakhmi 007",
-      serverMessageId: 101,
-    },
+    text: detailsText,
+    imageUrl: artworkUrl,
+    audioBuffer,
   };
+}
+
+function buildScaryHackerTagAll(groupMeta, customNote = "") {
+  const participants = Array.isArray(groupMeta?.participants) ? groupMeta.participants : [];
+  if (!participants.length) return null;
+
+  const nowTime = new Date().toLocaleTimeString("en-GB", { hour12: false });
+  const skulls = ["💀", "☠️", "👾", "🕸️", "⚡", "🔥"];
+  const mentions = [];
+
+  const lines = [
+    "💀🔥 *SYSTEM OVERRIDE — DANGER TAGALL* 🔥💀",
+    `🕒 *TIME:*  ${nowTime}   |   👥 *TARGETS:*  ${participants.length}`,
+    customNote ? `🧨 *ALERT:*  ${customNote}` : "🧨 *STATUS:*  HACKER RADAR LOCKED ALL MEMBERS",
+    "══════════════════════════════════",
+  ];
+
+  participants.forEach((p, i) => {
+    const jid = p?.id;
+    const num = normalizeJidUser(jid);
+    if (!jid || !num) return;
+    mentions.push(jid);
+    const icon = skulls[i % skulls.length];
+    lines.push(`${icon} *${String(i + 1).padStart(2, "0")}.*   @${num}   🕒 _${nowTime}_`);
+  });
+
+  lines.push("══════════════════════════════════");
+  lines.push("😈 *بھاگو نہیں، ریڈار آن ہے!*");
+
+  return { text: lines.join("\n"), mentions };
+}
+
+async function sendFunnyDontHackSequence(sock, chatId, msg) {
+  await sock.sendMessage(
+    chatId,
+    {
+      text: [
+        "👾 *DON'T HACK PROTOCOL ACTIVATED!* 👾",
+        "```",
+        " scanning_whatsapp_chappal.exe ...",
+        " firewall = 'Ammi_Ki_Chappal_v9.9' [BLOCKED]",
+        " injecting_chai_paratha_payload() -> 100%",
+        " hacker_status = 'Darr_Ke_Maare_Bhag_Gaya' 😂💀",
+        "```",
+        "😂 *ہی ہی! ہیکنگ نہیں، صرف ڈراما اور چائے کا کوڈ چل رہا ہے!*",
+      ].join("\n"),
+    },
+    { quoted: msg }
+  );
 }
 
 function resolveMediaFilePath(fileName) {
@@ -630,507 +420,59 @@ async function sendReactionEmoji(sock, chatId, key, emoji) {
   await sock.sendMessage(chatId, { react: { text: emoji, key } }).catch(() => {});
 }
 
-async function sendFormattedTagAll(sock, chatId, groupMeta, msg, customMessage = "") {
-  const participants = Array.isArray(groupMeta?.participants) ? groupMeta.participants : [];
-  if (!participants.length) {
-    await sock.sendMessage(chatId, { text: "⚠️ Group participants not available right now." }, { quoted: msg });
-    return;
-  }
-
-  const nowTime = new Date().toLocaleTimeString("en-GB", { hour12: false });
-  const mentions = [];
-  const lines = [
-    `📣 *MEMBER TAG ALL*  🕒 *${nowTime}*`,
-    customMessage ? `💬 *Note:* ${customMessage}` : "",
-    "────────────────────────",
-  ].filter(Boolean);
-
-  participants.forEach((p, idx) => {
-    const jid = p?.id;
-    const num = normalizeJidUser(jid);
-    if (!jid || !num) return;
-    mentions.push(jid);
-    lines.push(`✨ *${idx + 1}.*  @${num}  🕒 _${nowTime}_`);
-  });
-
-  await sock.sendMessage(chatId, { text: lines.join("\n"), mentions }, { quoted: msg });
-}
-
-async function sendVoiceNoteIfPresent(sock, chatId, result, msg) {
-  if (!result || !result.audio || typeof sock.sendMessage !== "function") return;
-  await sock.sendMessage(
-    chatId,
-    {
-      audio: result.audio,
-      mimetype: result.mimetype || "audio/mpeg",
-      ptt: result.ptt !== undefined ? Boolean(result.ptt) : true,
-      mentions: Array.isArray(result.mentions) ? result.mentions : undefined,
-    },
-    { quoted: msg }
-  );
-}
-
-async function attachSocketEvents(sock, cleanNumber) {
-  sock.ev.on("messages.upsert", async ({ messages, type }) => {
-    if (type !== "notify") return;
-    for (const msg of messages || []) {
-      try {
-        if (!msg?.message || !msg?.key) continue;
-        if (msg.message.reactionMessage) continue;
-        const chatId = msg.key.remoteJid;
-        if (!chatId || chatId === "status@broadcast") continue;
-
-        const state = store.getState();
-        const isGroup = chatId.endsWith("@g.us");
-        const senderId = isGroup
-          ? msg.key.participant || sock?.user?.id || chatId
-          : msg.key.fromMe
-          ? sock?.user?.id || chatId
-          : chatId;
-
-        const senderNum = normalizeJidUser(senderId);
-        const configuredOwner = normalizeJidUser(config.ownerNumber || cleanNumber);
-        const isOwner = Boolean(msg.key.fromMe || (senderNum && senderNum === configuredOwner));
-
-        if (state.mode === "PRIVATE" && !isOwner) {
-          continue;
-        }
-
-        // ہائی لوڈ پر اسپیم/لوپ روکنے کے لیے ہلکا فی-یوزر cooldown
-        const cdKey = `${senderNum || chatId}`;
-        const nowTs = Date.now();
-        const prevTs = userCommandCooldown.get(cdKey) || 0;
-        if (nowTs - prevTs < 350) continue;
-        userCommandCooldown.set(cdKey, nowTs);
-
-        if (state.toggles.autoread && typeof sock.readMessages === "function") {
-          await sock.readMessages([msg.key]).catch(() => {});
-        }
-        if (state.toggles.autotyping && typeof sock.sendPresenceUpdate === "function") {
-          await sock.sendPresenceUpdate("composing", chatId).catch(() => {});
-        }
-
-        const { text, hasMedia, mediaType, quotedMsg } = extractTextAndMedia(msg);
-        if (!text.trim() && !hasMedia) continue;
-
-        const trimmedText = text.trim();
-        const prefix = state.prefix || ".";
-        const parsedDirect = parseCommand(trimmedText, prefix);
-
-        let groupMeta = {};
-        let isAdmin = isOwner;
-
-        if (isGroup && typeof sock.groupMetadata === "function") {
-          try {
-            groupMeta = await sock.groupMetadata(chatId);
-            const match = (groupMeta?.participants || []).find((p) => normalizeJidUser(p.id) === senderNum);
-            if (match && (match.admin === "admin" || match.admin === "superadmin")) {
-              isAdmin = true;
-            }
-          } catch {
-            // ignore metadata lookup failure
-          }
-        }
-
-        if (parsedDirect) {
-          const cmdEmoji = COMMAND_REACTIONS[parsedDirect.command] || "⚡";
-          await sendReactionEmoji(sock, chatId, msg.key, cmdEmoji);
-
-          if (parsedDirect.command === "react") {
-            const customEmoji = (parsedDirect.args[0] || "⚡").trim();
-            const targetKey = quotedMsg?.key || msg.key;
-            await sendReactionEmoji(sock, chatId, targetKey, customEmoji);
-            continue;
-          }
-
-          if (parsedDirect.command === "menu") {
-            await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
-            continue;
-          }
-
-          if (parsedDirect.command === "owner") {
-            await sendLocalAudioFile(sock, chatId, OWNER_AUDIO, msg, false);
-            continue;
-          }
-
-          if (parsedDirect.command === "me") {
-            await sendLocalAudioFile(sock, chatId, ME_AUDIO, msg, false);
-            continue;
-          }
-
-          if (parsedDirect.command === "mail") {
-            await sendLocalAudioFile(sock, chatId, SINGLE_MAIL_AUDIO, msg, false);
-            continue;
-          }
-
-          if (parsedDirect.command === "song") {
-            const query = parsedDirect.rawArgs;
-            if (!query) {
-              await sock.sendMessage(chatId, { text: "🎶 براہِ کرم گانے کا نام لکھیں، مثلاً: `.song laal pari`" }, { quoted: msg });
-              continue;
-            }
-            const out = await executeSearchOrMusic({ provider: "song", query });
-            if (out.imageUrl) {
-              await sock
-                .sendMessage(chatId, { image: { url: out.imageUrl }, caption: out.text || "" }, { quoted: msg })
-                .catch(async () => {
-                  if (out.text) await sock.sendMessage(chatId, { text: out.text }, { quoted: msg }).catch(() => {});
-                });
-            } else if (out.text) {
-              await sock.sendMessage(chatId, { text: out.text }, { quoted: msg }).catch(() => {});
-            }
-
-            if (out.audioBuffer) {
-              await sock
-                .sendMessage(chatId, { audio: out.audioBuffer, mimetype: "audio/mp4", ptt: false }, { quoted: msg })
-                .catch(() => {});
-            } else if (out.audioUrl) {
-              await sock
-                .sendMessage(chatId, { audio: { url: out.audioUrl }, mimetype: "audio/mp4", ptt: false }, { quoted: msg })
-                .catch(() => {});
-            }
-            continue;
-          }
-
-          if (parsedDirect.command === "tagall") {
-            if (!isGroup) {
-              await sock.sendMessage(chatId, { text: "👥 یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
-              continue;
-            }
-            await sendFormattedTagAll(sock, chatId, groupMeta, msg, parsedDirect.rawArgs);
-            continue;
-          }
-
-          if (parsedDirect.command === "kickall") {
-            if (!isGroup) {
-              await sock.sendMessage(chatId, { text: "👥 یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
-              continue;
-            }
-            if (!isAdmin && !isOwner) {
-              await sock.sendMessage(chatId, { text: "🛡️ صرف ایڈمن یا اونر ممبرز کو نکال سکتے ہیں۔" }, { quoted: msg });
-              continue;
-            }
-            const botNum = normalizeJidUser(sock?.user?.id || cleanNumber);
-            const targets = (groupMeta?.participants || [])
-              .filter((p) => {
-                const num = normalizeJidUser(p?.id);
-                return num && num !== botNum && num !== configuredOwner && !p?.admin;
-              })
-              .map((p) => p.id);
-
-            if (targets.length && typeof sock.groupParticipantsUpdate === "function") {
-              await sock.groupParticipantsUpdate(chatId, targets, "remove").catch(() => {});
-              await sock.sendMessage(chatId, { text: `🚫 *${targets.length}* ممبرز گروپ سے نکال دیے گئے۔` }, { quoted: msg });
-            } else {
-              await sock.sendMessage(chatId, { text: "⚠️ نکالنے کے لیے کوئی غیر ایڈمن ممبر نہیں ملا۔" }, { quoted: msg });
-            }
-            continue;
-          }
-
-          if (parsedDirect.command === "pair") {
-            const targetPhone = normalizePhone(parsedDirect.rawArgs || senderNum);
-            if (!targetPhone || targetPhone.length < 8 || targetPhone.length > 15) {
-              await sock.sendMessage(chatId, { text: "🔐 استعمال: `.pair 923001234567`" }, { quoted: msg });
-              continue;
-            }
-            try {
-              const code = await requestRealWhatsAppPairingCode(targetPhone);
-              await sock.sendMessage(
-                chatId,
-                {
-                  text:
-                    code === "ALREADY_CONNECTED"
-                      ? `✅ *+${targetPhone}* پہلے سے منسلک ہے۔`
-                      : `🔐 *Pairing Code* (+${targetPhone}):\n*${code}*`,
-                },
-                { quoted: msg }
-              );
-            } catch (err) {
-              await sock.sendMessage(chatId, { text: `❌ Pairing error: ${err.message}` }, { quoted: msg });
-            }
-            continue;
-          }
-        }
-
-        const result = await handleIncomingMessage({
-          text: trimmedText,
-          senderId,
-          chatId,
-          isGroup,
-          isOwner,
-          isAdmin,
-          groupMeta,
-          quotedMsg,
-          hasMedia,
-          mediaType,
-          sessionNumber: cleanNumber,
-          receivedAt: Date.now(),
-        });
-
-        if (!result || !result.handled || result.type === "silent") continue;
-
-        if (state.toggles.autoreact && typeof sock.sendMessage === "function") {
-          await sock.sendMessage(chatId, { react: { text: "⚡", key: msg.key } }).catch(() => {});
-        }
-
-        if (result.type === "menu") {
-          const contextInfo = buildForwardedChannelContext();
-          const captionWithChannel = config.officialChannelUrl
-            ? `${result.text}\n\n📢 *Channel:* ${config.officialChannelUrl}`
-            : result.text;
-
-          if (config.officialDpUrl && typeof sock.sendMessage === "function") {
-            await sock
-              .sendMessage(
-                chatId,
-                {
-                  image: { url: config.officialDpUrl },
-                  caption: captionWithChannel,
-                  contextInfo,
-                },
-                { quoted: msg }
-              )
-              .catch(async () => {
-                await sock.sendMessage(chatId, { text: captionWithChannel, contextInfo }, { quoted: msg });
-              });
-          } else if (typeof sock.sendMessage === "function") {
-            await sock.sendMessage(chatId, { text: captionWithChannel, contextInfo }, { quoted: msg });
-          }
-
-          await sendVoiceNoteIfPresent(sock, chatId, result, msg);
-          continue;
-        }
-
-        if (result.type === "owner_with_audio") {
-          if (result.text && typeof sock.sendMessage === "function") {
-            await sock.sendMessage(
-              chatId,
-              { text: result.text, contextInfo: buildForwardedChannelContext() },
-              { quoted: msg }
-            );
-          }
-          await sendVoiceNoteIfPresent(sock, chatId, result, msg);
-          continue;
-        }
-
-        if (result.type === "audio") {
-          if (result.audio) {
-            await sendVoiceNoteIfPresent(sock, chatId, result, msg);
-          } else if (result.text && typeof sock.sendMessage === "function") {
-            await sock.sendMessage(chatId, { text: result.text }, { quoted: msg });
-          }
-          continue;
-        }
-
-        if (result.type === "media_process") {
-          await processMediaCommand(sock, chatId, msg, result);
-          continue;
-        }
-
-        if (result.type === "search_query") {
-          const out = await executeSearchOrMusic(result);
-          if (out.imageUrl && typeof sock.sendMessage === "function") {
-            await sock
-              .sendMessage(
-                chatId,
-                {
-                  image: { url: out.imageUrl },
-                  caption: out.text || "",
-                  contextInfo: buildForwardedChannelContext(),
-                },
-                { quoted: msg }
-              )
-              .catch(async () => {
-                if (out.text) {
-                  await sock.sendMessage(chatId, { text: out.text, contextInfo: buildForwardedChannelContext() }, { quoted: msg });
-                }
-              });
-          } else if (out.text && typeof sock.sendMessage === "function") {
-            await sock.sendMessage(chatId, { text: out.text, contextInfo: buildForwardedChannelContext() }, { quoted: msg });
-          }
-
-          if (out.audioBuffer && typeof sock.sendMessage === "function") {
-            await sock
-              .sendMessage(
-                chatId,
-                {
-                  audio: out.audioBuffer,
-                  mimetype: "audio/mp4",
-                  ptt: false,
-                  contextInfo: buildForwardedChannelContext(),
-                },
-                { quoted: msg }
-              )
-              .catch(() => {});
-          } else if (out.audioUrl && typeof sock.sendMessage === "function") {
-            await sock
-              .sendMessage(
-                chatId,
-                {
-                  audio: { url: out.audioUrl },
-                  mimetype: "audio/mp4",
-                  ptt: false,
-                  contextInfo: buildForwardedChannelContext(),
-                },
-                { quoted: msg }
-              )
-              .catch(() => {});
-          }
-          continue;
-        }
-
-        if (result.type === "shortlink_request" && result.url) {
-          try {
-            const resp = await fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(result.url)}`);
-            const shortUrl = await resp.text();
-            await sock.sendMessage(chatId, { text: `🔗 *Shortened URL:* ${shortUrl}` }, { quoted: msg });
-          } catch {
-            await sock.sendMessage(chatId, { text: "❌ Could not shorten URL right now." }, { quoted: msg });
-          }
-          continue;
-        }
-
-        if (result.type === "profile_pic" && result.targetJid && typeof sock.profilePictureUrl === "function") {
-          try {
-            const picUrl = await sock.profilePictureUrl(result.targetJid, "image");
-            await sock.sendMessage(chatId, { image: { url: picUrl }, caption: result.text }, { quoted: msg });
-          } catch {
-            await sock.sendMessage(chatId, { text: "⚠️ Profile picture is private or unavailable." }, { quoted: msg });
-          }
-          continue;
-        }
-
-        if (result.type === "logout_session" && result.phoneNumber) {
-          const targetClean = normalizePhone(result.phoneNumber);
-          const targetSock = activeSockets.get(targetClean);
-          if (targetSock) {
-            try {
-              if (typeof targetSock.logout === "function") await targetSock.logout();
-              targetSock.ev.removeAllListeners();
-              targetSock.end(undefined);
-            } catch {
-              // ignore logout error
-            }
-            activeSockets.delete(targetClean);
-            connectedNumbers.delete(targetClean);
-          }
-          fs.rmSync(path.join(SESSIONS_ROOT, targetClean), { recursive: true, force: true });
-          await sock.sendMessage(chatId, { text: `🚪 Session *+${targetClean}* logged out and removed.` }, { quoted: msg });
-          continue;
-        }
-
-        if (result.type === "request_pairing" && result.phoneNumber) {
-          try {
-            const code = await requestRealWhatsAppPairingCode(result.phoneNumber);
-            await sock.sendMessage(chatId, { text: `🔐 Pairing code for +${result.phoneNumber}: *${code}*` }, { quoted: msg });
-          } catch (err) {
-            await sock.sendMessage(chatId, { text: `❌ Pairing failed: ${err.message}` }, { quoted: msg });
-          }
-          continue;
-        }
-
-        if (result.type === "delete_message" && result.targetKey && typeof sock.sendMessage === "function") {
-          await sock.sendMessage(chatId, { delete: result.targetKey }).catch(() => {});
-          continue;
-        }
-
-        if (result.type === "group_participant_action" && isGroup && typeof sock.groupParticipantsUpdate === "function") {
-          const opMap = { kick: "remove", add: "add", promote: "promote", demote: "demote" };
-          await sock.groupParticipantsUpdate(chatId, [result.participantJid], opMap[result.action]).catch(() => {});
-        }
-
-        if (result.type === "group_announcement" && isGroup && typeof sock.groupSettingUpdate === "function") {
-          await sock.groupSettingUpdate(chatId, result.announce ? "announcement" : "not_announcement").catch(() => {});
-        }
-
-        if (result.type === "group_set_name" && isGroup && typeof sock.groupUpdateSubject === "function") {
-          await sock.groupUpdateSubject(chatId, result.subject).catch(() => {});
-        }
-
-        if (result.type === "group_set_desc" && isGroup && typeof sock.groupUpdateDescription === "function") {
-          await sock.groupUpdateDescription(chatId, result.description).catch(() => {});
-        }
-
-        if (result.type === "group_invite" && isGroup && typeof sock.groupInviteCode === "function") {
-          const inv = await sock.groupInviteCode(chatId);
-          await sock.sendMessage(chatId, { text: `🔗 Group Link: https://chat.whatsapp.com/${inv}` }, { quoted: msg });
-          continue;
-        }
-
-        if (result.type === "group_revoke" && isGroup && typeof sock.groupRevokeInvite === "function") {
-          const inv = await sock.groupRevokeInvite(chatId);
-          await sock.sendMessage(chatId, { text: `♻️ New Group Link: https://chat.whatsapp.com/${inv}` }, { quoted: msg });
-          continue;
-        }
-
-        if (result.type === "poll_create" && isGroup && typeof sock.sendMessage === "function") {
-          await sock.sendMessage(chatId, {
-            poll: {
-              name: result.question,
-              values: result.options,
-              selectableCount: 1,
-            },
-          });
-          continue;
-        }
-
-        if (result.type === "image_url" && result.url && typeof sock.sendMessage === "function") {
-          await sock.sendMessage(chatId, { image: { url: result.url }, caption: result.caption || "" }, { quoted: msg });
-          continue;
-        }
-
-        if (result.text && typeof sock.sendMessage === "function") {
-          await sock.sendMessage(
-            chatId,
-            {
-              text: result.text,
-              mentions: Array.isArray(result.mentions) ? result.mentions : undefined,
-            },
-            { quoted: msg }
-          );
-        }
-      } catch (err) {
-        lastConnectionError = err.message;
-        console.error(`[ShahzadXMD] Error (${cleanNumber}):`, err.message);
-      }
+function cacheMessageForAntiDelete(msg) {
+  try {
+    const id = msg?.key?.id;
+    const chatId = msg?.key?.remoteJid;
+    if (!id || !chatId || chatId === "status@broadcast") return;
+    if (messageArchive.size > 2000) {
+      const firstKey = messageArchive.keys().next().value;
+      messageArchive.delete(firstKey);
     }
-  });
+    messageArchive.set(`${chatId}:${id}`, {
+      msg,
+      cachedAt: Date.now(),
+    });
+  } catch {
+    // ignore cache error
+  }
 }
 
-async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}) {
+function normalizePhone(input) {
+  return String(input || "").replace(/[^0-9]/g, "");
+}
+
+function normalizeJidUser(jid = "") {
+  return String(jid).split(":")[0].split("@")[0].replace(/[^0-9]/g, "");
+}
+
+function getConnectedSessionCount() {
+  return connectedNumbers.size;
+}
+
+function getActiveSessionNumbers() {
+  return Array.from(connectedNumbers);
+}
+
+async function requestRealWhatsAppPairingCode(phoneNumber) {
   const cleanNumber = normalizePhone(phoneNumber);
   if (cleanNumber.length < 8 || cleanNumber.length > 15) {
     throw new Error("Enter a valid WhatsApp phone number with country code (8 to 15 digits).");
   }
 
-  if (wantCode) {
-    const now = Date.now();
-    const lastReq = pairRateLimit.get(cleanNumber) || 0;
-    if (now - lastReq < 15000) {
-      throw new Error("Please wait 15 seconds before requesting another pairing code for this number.");
-    }
-    pairRateLimit.set(cleanNumber, now);
+  const now = Date.now();
+  const lastReq = pairRateLimit.get(cleanNumber) || 0;
+  if (now - lastReq < 15000) {
+    throw new Error("Please wait 15 seconds before requesting another pairing code.");
   }
+  pairRateLimit.set(cleanNumber, now);
 
   const baileys = require("@whiskeysockets/baileys");
   const makeWASocket = baileys.default || baileys.makeWASocket;
   const { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason } = baileys;
 
-  const existing = activeSockets.get(cleanNumber);
-  if (existing) {
-    try {
-      existing.ev.removeAllListeners();
-      existing.end(undefined);
-    } catch {
-      // ignore close error
-    }
-    activeSockets.delete(cleanNumber);
-    connectedNumbers.delete(cleanNumber);
-  }
-
   const sessionDir = path.join(SESSIONS_ROOT, cleanNumber);
   fs.mkdirSync(sessionDir, { recursive: true });
-
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
   const { version } = await fetchLatestBaileysVersion();
 
@@ -1150,30 +492,19 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
     if (connection === "open") {
       connectedNumbers.add(cleanNumber);
       lastConnectionError = null;
-      console.log(`[ShahzadXMD] Session connected for +${cleanNumber}`);
     } else if (connection === "close") {
       connectedNumbers.delete(cleanNumber);
-      if (activeSockets.get(cleanNumber) === sock) {
-        activeSockets.delete(cleanNumber);
-      }
       const code = lastDisconnect?.error?.output?.statusCode || lastDisconnect?.error?.statusCode;
-      lastConnectionError = lastDisconnect?.error?.message || `Disconnected (code ${code || "unknown"})`;
       if (code !== DisconnectReason?.loggedOut && sock.authState?.creds?.registered) {
         setTimeout(() => {
-          startOrPairWhatsAppSession(cleanNumber, { wantCode: false }).catch((err) => {
-            lastConnectionError = err.message;
-          });
-        }, 2000);
+          requestRealWhatsAppPairingCode(cleanNumber).catch(() => {});
+        }, 2500);
       }
     }
   });
 
   if (sock.authState?.creds?.registered) {
     return "ALREADY_CONNECTED";
-  }
-
-  if (!wantCode) {
-    return "STARTED";
   }
 
   await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -1185,25 +516,343 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
   return cleanCode.length === 8 ? `${cleanCode.slice(0, 4)}-${cleanCode.slice(4)}` : cleanCode;
 }
 
-async function requestRealWhatsAppPairingCode(phoneNumber) {
-  return startOrPairWhatsAppSession(phoneNumber, { wantCode: true });
-}
+async function attachSocketEvents(sock, cleanNumber) {
+  sock.ev.on("messages.upsert", async ({ messages, type }) => {
+    if (type !== "notify") return;
+    for (const msg of messages || []) {
+      try {
+        if (!msg?.message || !msg?.key) continue;
+        const chatId = msg.key.remoteJid;
+        if (!chatId || chatId === "status@broadcast") continue;
 
-function restoreSavedSessions() {
-  try {
-    const entries = fs.readdirSync(SESSIONS_ROOT, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const phone = normalizePhone(entry.name);
-      if (phone.length >= 8) {
-        startOrPairWhatsAppSession(phone, { wantCode: false }).catch((err) => {
-          lastConnectionError = err.message;
-        });
+        // اینٹی ڈیلیٹ کے لیے پیغام محفوظ کریں
+        if (!msg.message.protocolMessage) {
+          cacheMessageForAntiDelete(msg);
+        }
+
+        // ڈیلیٹ شدہ پیغام پکڑیں
+        if (msg.message.protocolMessage?.type === 0 && antiDeleteEnabled) {
+          const deletedId = msg.message.protocolMessage.key?.id;
+          const archived = messageArchive.get(`${chatId}:${deletedId}`);
+          if (archived?.msg) {
+            const { text: delText } = extractTextAndMedia(archived.msg);
+            const mediaData = await downloadBaileysMediaBuffer(archived.msg.message);
+            if (mediaData?.buffer?.length) {
+              if (mediaData.kind === "image") {
+                await sock.sendMessage(chatId, {
+                  image: mediaData.buffer,
+                  caption: `🛡️ *ANTI-DELETE*\n${delText || ""}`,
+                });
+              } else if (mediaData.kind === "video") {
+                await sock.sendMessage(chatId, {
+                  video: mediaData.buffer,
+                  caption: `🛡️ *ANTI-DELETE*\n${delText || ""}`,
+                });
+              } else if (mediaData.kind === "audio") {
+                await sock.sendMessage(chatId, {
+                  audio: mediaData.buffer,
+                  mimetype: "audio/ogg; codecs=opus",
+                  ptt: true,
+                });
+              }
+            } else if (delText) {
+              await sock.sendMessage(chatId, {
+                text: `🛡️ *ANTI-DELETE MESSAGE:*\n${delText}`,
+              });
+            }
+          }
+          continue;
+        }
+
+        if (msg.message.reactionMessage || msg.message.protocolMessage) continue;
+
+        const state = store.getState();
+        const isGroup = chatId.endsWith("@g.us");
+        const senderId = isGroup
+          ? msg.key.participant || sock?.user?.id || chatId
+          : msg.key.fromMe
+          ? sock?.user?.id || chatId
+          : chatId;
+
+        const senderNum = normalizeJidUser(senderId);
+        const configuredOwner = normalizeJidUser(config.ownerNumber || cleanNumber);
+        const isOwner = Boolean(msg.key.fromMe || (senderNum && senderNum === configuredOwner));
+
+        const currentMode = (state.mode || "PUBLIC").toUpperCase();
+        if (currentMode === "PRIVATE" && !isOwner) {
+          continue;
+        }
+
+        const cdKey = `${senderNum || chatId}`;
+        const nowTs = Date.now();
+        if (nowTs - (userCommandCooldown.get(cdKey) || 0) < 350) continue;
+        userCommandCooldown.set(cdKey, nowTs);
+
+        const { text, hasMedia, mediaType, quotedMsg } = extractTextAndMedia(msg);
+        if (!text.trim() && !hasMedia) continue;
+
+        const trimmedText = text.trim();
+
+        let groupMeta = {};
+        let isAdmin = isOwner;
+        if (isGroup && typeof sock.groupMetadata === "function") {
+          try {
+            groupMeta = await sock.groupMetadata(chatId);
+            const match = (groupMeta?.participants || []).find((p) => normalizeJidUser(p.id) === senderNum);
+            if (match && (match.admin === "admin" || match.admin === "superadmin")) {
+              isAdmin = true;
+            }
+          } catch {
+            // ignore metadata failure
+          }
+        }
+
+        // اینٹی لنک چیک (1 وارننگ، دوسری بار کک)
+        if (isGroup && antiLinkEnabled && !isAdmin && !isOwner && trimmedText) {
+          const hasLink = /(https?:\/\/|www\.|chat\.whatsapp\.com\/|t\.me\/|tiktok\.com\/|youtube\.com\/|youtu\.be\/)/i.test(
+            trimmedText
+          );
+          if (hasLink) {
+            await sock.sendMessage(chatId, { delete: msg.key }).catch(() => {});
+            const warnKey = `${chatId}:${senderNum}`;
+            const nextWarns = (linkWarningMap.get(warnKey) || 0) + 1;
+            linkWarningMap.set(warnKey, nextWarns);
+
+            if (nextWarns >= 2) {
+              linkWarningMap.delete(warnKey);
+              await sock.sendMessage(chatId, {
+                text: `🚫 @${senderNum} نے دوسری بار لنک بھیجا، وارننگ پوری ہونے پر گروپ سے کک کیا جا رہا ہے!`,
+                mentions: [senderId],
+              });
+              if (typeof sock.groupParticipantsUpdate === "function") {
+                await sock.groupParticipantsUpdate(chatId, [senderId], "remove").catch(() => {});
+              }
+            } else {
+              await sock.sendMessage(chatId, {
+                text: `⚠️ *ANTI-LINK WARNING (1/2)*\n@${senderNum} لنک بھیجنا منع ہے۔ دوسری بار لنک پر کک کر دیا جائے گا!`,
+                mentions: [senderId],
+              });
+            }
+            continue;
+          }
+        }
+
+        const prefix = state.prefix || ".";
+        const parsed = parseCommand(trimmedText, prefix);
+
+        if (parsed) {
+          const cmd = parsed.command;
+          const emoji = COMMAND_REACTIONS[cmd] || "⚡";
+          await sendReactionEmoji(sock, chatId, msg.key, emoji);
+
+          if (cmd === "react") {
+            const targetKey = quotedMsg?.key || msg.key;
+            await sendReactionEmoji(sock, chatId, targetKey, parsed.args[0] || "⚡");
+            continue;
+          }
+
+          if (cmd === "menu") {
+            await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
+            continue;
+          }
+
+          if (cmd === "owner") {
+            await sendLocalAudioFile(sock, chatId, OWNER_AUDIO, msg, false);
+            continue;
+          }
+
+          if (cmd === "me") {
+            await sendLocalAudioFile(sock, chatId, ME_AUDIO, msg, false);
+            continue;
+          }
+
+          if (cmd === "mail") {
+            await sendLocalAudioFile(sock, chatId, SINGLE_MAIL_AUDIO, msg, false);
+            continue;
+          }
+
+          if (cmd === "song") {
+            if (!parsed.rawArgs) {
+              await sock.sendMessage(chatId, { text: "🎶 گانے کا نام لکھیں، مثلاً: `.song laal pari`" }, { quoted: msg });
+              continue;
+            }
+            const songRes = await fetchSongWithMedia(parsed.rawArgs);
+            if (songRes.imageUrl) {
+              await sock
+                .sendMessage(chatId, { image: { url: songRes.imageUrl }, caption: songRes.text }, { quoted: msg })
+                .catch(async () => {
+                  await sock.sendMessage(chatId, { text: songRes.text }, { quoted: msg }).catch(() => {});
+                });
+            } else {
+              await sock.sendMessage(chatId, { text: songRes.text }, { quoted: msg }).catch(() => {});
+            }
+
+            if (songRes.audioBuffer) {
+              await sock
+                .sendMessage(chatId, { audio: songRes.audioBuffer, mimetype: "audio/mp4", ptt: false }, { quoted: msg })
+                .catch(async () => {
+                  await sock.sendMessage(chatId, { text: "⚠️ آڈیو فائل واٹس ایپ پر بھیجنے میں مسئلہ آیا۔" }, { quoted: msg });
+                });
+            }
+            continue;
+          }
+
+          if (cmd === "s" || cmd === "as") {
+            await createStickerFromMessage(sock, chatId, msg, quotedMsg);
+            continue;
+          }
+
+          if (cmd === "vv") {
+            await openViewOnceMedia(sock, chatId, msg, quotedMsg);
+            continue;
+          }
+
+          if (cmd === "antidelete") {
+            const sub = (parsed.args[0] || "").toLowerCase();
+            if (sub === "on") {
+              antiDeleteEnabled = true;
+              await sock.sendMessage(chatId, { text: "🛡️ *Anti-Delete ON* کر دیا گیا ہے۔" }, { quoted: msg });
+            } else if (sub === "off") {
+              antiDeleteEnabled = false;
+              await sock.sendMessage(chatId, { text: "🛡️ *Anti-Delete OFF* کر دیا گیا ہے۔" }, { quoted: msg });
+            } else {
+              await sock.sendMessage(
+                chatId,
+                { text: `🛡️ Anti-Delete اس وقت *${antiDeleteEnabled ? "ON" : "OFF"}* ہے۔ استعمال: \`.antidelete on/off\`` },
+                { quoted: msg }
+              );
+            }
+            continue;
+          }
+
+          if (cmd === "antilink") {
+            const sub = (parsed.args[0] || "").toLowerCase();
+            if (sub === "on") {
+              antiLinkEnabled = true;
+              await sock.sendMessage(chatId, { text: "🔗 *Anti-Link ON* کر دیا گیا ہے (1 وارننگ، دوسری بار کک)۔" }, { quoted: msg });
+            } else if (sub === "off") {
+              antiLinkEnabled = false;
+              await sock.sendMessage(chatId, { text: "🔗 *Anti-Link OFF* کر دیا گیا ہے۔" }, { quoted: msg });
+            } else {
+              await sock.sendMessage(
+                chatId,
+                { text: `🔗 Anti-Link اس وقت *${antiLinkEnabled ? "ON" : "OFF"}* ہے۔ استعمال: \`.antilink on/off\`` },
+                { quoted: msg }
+              );
+            }
+            continue;
+          }
+
+          if (cmd === "mode") {
+            const sub = (parsed.args[0] || "").toLowerCase();
+            if (sub === "private" || sub === "public") {
+              store.setMode(sub.toUpperCase());
+              await sock.sendMessage(chatId, { text: `⚙️ Bot mode اب *${sub.toUpperCase()}* ہو گیا ہے۔` }, { quoted: msg });
+            } else {
+              await sock.sendMessage(chatId, { text: `⚙️ موجودہ موڈ: *${currentMode}*۔ استعمال: \`.mode public/private\`` }, { quoted: msg });
+            }
+            continue;
+          }
+
+          if (cmd === "tagall") {
+            if (!isGroup) {
+              await sock.sendMessage(chatId, { text: "👥 یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              continue;
+            }
+            const tagData = buildScaryHackerTagAll(groupMeta, parsed.rawArgs);
+            if (tagData) {
+              await sock.sendMessage(chatId, { text: tagData.text, mentions: tagData.mentions }, { quoted: msg });
+            }
+            continue;
+          }
+
+          if (cmd === "donthack") {
+            await sendFunnyDontHackSequence(sock, chatId, msg);
+            continue;
+          }
+
+          if (cmd === "pair") {
+            const targetPhone = normalizePhone(parsed.rawArgs || senderNum);
+            if (!targetPhone || targetPhone.length < 8 || targetPhone.length > 15) {
+              await sock.sendMessage(chatId, { text: "🔐 نمبر لکھیں، مثلاً: `.pair 923001234567`" }, { quoted: msg });
+              continue;
+            }
+            try {
+              const code = await requestRealWhatsAppPairingCode(targetPhone);
+              await sock.sendMessage(
+                chatId,
+                {
+                  text:
+                    code === "ALREADY_CONNECTED"
+                      ? `✅ *+${targetPhone}* پہلے سے کنیکٹ ہے۔`
+                      : `🔐 *Pairing Code* (+${targetPhone}):\n*${code}*`,
+                },
+                { quoted: msg }
+              );
+            } catch (err) {
+              await sock.sendMessage(chatId, { text: `❌ Pairing error: ${err.message}` }, { quoted: msg });
+            }
+            continue;
+          }
+
+          // نامعلوم کمانڈ پر واضح پیغام
+          const knownCmds = new Set([
+            ...Object.keys(COMMAND_REACTIONS),
+            ...(ALL_100_COMMANDS || []).map((c) => String(c || "").toLowerCase()),
+          ]);
+          const handled = await execute100Command({
+            command: cmd,
+            args: parsed.args,
+            rawArgs: parsed.rawArgs,
+            chatId,
+            senderId,
+            senderNum,
+            isGroup,
+            isOwner,
+            isAdmin,
+            groupMeta,
+            quotedMsg,
+            hasMedia,
+            mediaType,
+            store,
+            runtime: {
+              startTime,
+              receivedAt: Date.now(),
+              sessionNumber: cleanNumber,
+              ownerNumber: config.ownerNumber,
+              socketConnected: connectedNumbers.size > 0,
+              getConnectedSessionCount,
+              getActiveSessionNumbers,
+              lastError: lastConnectionError,
+            },
+          });
+
+          if (!handled || handled.handled === false || !knownCmds.has(cmd)) {
+            await sock.sendMessage(
+              chatId,
+              { text: `❓ کمانڈ *${prefix}${cmd}* اس بوٹ میں موجود نہیں ہے۔ کمانڈز دیکھنے کے لیے \`.menu\` لکھیں۔` },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (handled.text) {
+            await sock.sendMessage(
+              chatId,
+              {
+                text: handled.text,
+                mentions: Array.isArray(handled.mentions) ? handled.mentions : undefined,
+              },
+              { quoted: msg }
+            );
+          }
+        }
+      } catch (err) {
+        lastConnectionError = err?.message || String(err);
+        console.error(`[ShahzadXMD] Error (${cleanNumber}):`, lastConnectionError);
       }
     }
-  } catch (err) {
-    lastConnectionError = err.message;
-  }
+  });
 }
 
 function createWebServer() {
@@ -1219,103 +868,39 @@ function createWebServer() {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Shahzad Zakhmi 007 — WhatsApp Pairing</title>
+  <title>Shahzad Zakhmi 007 — Pairing</title>
   <style>
-    body {
-      margin: 0;
-      min-height: 100vh;
-      font-family: Arial, sans-serif;
-      background: #0b1020;
-      color: #f8fafc;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
-    }
-    .card {
-      width: 100%;
-      max-width: 420px;
-      background: #131b33;
-      border: 1px solid rgba(255,255,255,0.12);
-      border-radius: 18px;
-      padding: 24px;
-      box-shadow: 0 20px 50px rgba(0,0,0,0.45);
-    }
-    h1 { margin: 0 0 6px; font-size: 20px; }
-    p { margin: 0 0 18px; color: #94a3b8; font-size: 13px; }
-    input {
-      width: 100%;
-      box-sizing: border-box;
-      padding: 12px 14px;
-      border-radius: 10px;
-      border: 1px solid rgba(255,255,255,0.16);
-      background: #0b1020;
-      color: #fff;
-      font-size: 15px;
-      margin-bottom: 12px;
-    }
-    button {
-      width: 100%;
-      padding: 12px;
-      border: 0;
-      border-radius: 10px;
-      background: #2563eb;
-      color: #fff;
-      font-weight: bold;
-      font-size: 15px;
-      cursor: pointer;
-    }
-    .result {
-      margin-top: 16px;
-      padding: 12px;
-      border-radius: 10px;
-      background: rgba(15, 23, 42, 0.9);
-      font-size: 14px;
-      word-break: break-word;
-    }
-    .code {
-      font-size: 22px;
-      font-weight: bold;
-      letter-spacing: 3px;
-      color: #38bdf8;
-      margin-top: 6px;
-    }
+    body { margin:0; min-height:100vh; font-family:Arial,sans-serif; background:#0b1020; color:#f8fafc; display:flex; align-items:center; justify-content:center; padding:20px; }
+    .card { width:100%; max-width:420px; background:#131b33; border:1px solid rgba(255,255,255,0.12); border-radius:18px; padding:24px; }
+    input { width:100%; box-sizing:border-box; padding:12px; border-radius:10px; border:1px solid rgba(255,255,255,0.16); background:#0b1020; color:#fff; margin-bottom:12px; }
+    button { width:100%; padding:12px; border:0; border-radius:10px; background:#2563eb; color:#fff; font-weight:bold; cursor:pointer; }
+    .out { margin-top:14px; padding:12px; border-radius:10px; background:#0b1020; }
   </style>
 </head>
 <body>
   <div class="card">
-    <h1>Shahzad Zakhmi 007</h1>
-    <p>Enter WhatsApp number with country code (e.g. 923001234567)</p>
+    <h2>Shahzad Zakhmi 007</h2>
+    <p>Enter phone with country code (e.g. 923001234567)</p>
     <input id="phone" type="tel" placeholder="923001234567" />
-    <button id="btn" onclick="pairNow()">Generate Pairing Code</button>
-    <div id="out" class="result" style="display:none;"></div>
+    <button onclick="pairNow()">Generate Pairing Code</button>
+    <div id="out" class="out" style="display:none;"></div>
   </div>
   <script>
     async function pairNow() {
       const phone = document.getElementById("phone").value.trim();
       const out = document.getElementById("out");
-      const btn = document.getElementById("btn");
       out.style.display = "block";
-      out.innerHTML = "Requesting pairing code...";
-      btn.disabled = true;
+      out.textContent = "Requesting...";
       try {
-        const res = await fetch("/api/pair", {
+        const r = await fetch("/api/pair", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ phone, phoneNumber: phone })
+          body: JSON.stringify({ phoneNumber: phone })
         });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
-          out.innerHTML = "Error: " + (data.message || data.error || "Failed");
-        } else if (data.alreadyLinked) {
-          out.innerHTML = "Status: Already connected!";
-        } else {
-          out.innerHTML = "Pairing Code:<div class='code'>" + (data.code || data.pairingCode) + "</div>";
-        }
+        const d = await r.json();
+        out.textContent = d.success ? (d.alreadyLinked ? "Already connected" : "Code: " + d.code) : (d.message || "Failed");
       } catch (e) {
-        out.innerHTML = "Network error: " + e.message;
-      } finally {
-        btn.disabled = false;
+        out.textContent = "Error: " + e.message;
       }
     }
   </script>
@@ -1328,10 +913,9 @@ function createWebServer() {
     res.status(200).json({
       status: "ok",
       botName: st.botName,
-      ownerName: st.ownerName,
-      version: config.version,
       mode: st.mode,
-      totalCommands: ALL_100_COMMANDS.length,
+      antiDeleteEnabled,
+      antiLinkEnabled,
       connectedSessions: getConnectedSessionCount(),
       uptimeMs: Date.now() - startTime,
       lastError: lastConnectionError,
@@ -1340,47 +924,16 @@ function createWebServer() {
 
   app.post("/api/pair", async (req, res) => {
     try {
-      if (config.pairApiKey) {
-        const provided = String(req.headers["x-api-key"] || "");
-        if (provided !== config.pairApiKey) {
-          return res.status(401).json({ success: false, message: "Unauthorized pairing request." });
-        }
-      }
-
-      const rawPhone = req.body?.phoneNumber || req.body?.phone || "";
-      const phone = normalizePhone(rawPhone);
-      if (phone.length < 8 || phone.length > 15) {
-        return res.status(400).json({
-          success: false,
-          message: "Enter a valid WhatsApp number with country code (8 to 15 digits).",
-        });
-      }
-
+      const phone = normalizePhone(req.body?.phoneNumber || req.body?.phone || "");
       const code = await requestRealWhatsAppPairingCode(phone);
-      if (code === "ALREADY_CONNECTED") {
-        return res.json({
-          success: true,
-          alreadyLinked: true,
-          pairingCode: null,
-          code: "CONNECTED",
-          connectedSessions: getConnectedSessionCount(),
-          message: "This WhatsApp account is already linked and active.",
-        });
-      }
-
-      return res.json({
+      res.json({
         success: true,
-        alreadyLinked: false,
-        pairingCode: code,
+        alreadyLinked: code === "ALREADY_CONNECTED",
         code,
         connectedSessions: getConnectedSessionCount(),
-        message: "Pairing code generated. Enter it in WhatsApp > Linked Devices.",
       });
     } catch (err) {
-      return res.status(400).json({
-        success: false,
-        message: err.message || "Failed to generate pairing code.",
-      });
+      res.status(400).json({ success: false, message: err.message });
     }
   });
 
@@ -1391,8 +944,7 @@ if (require.main === module) {
   const PORT = process.env.PORT || config.port || 8080;
   const app = createWebServer();
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`${store.getState().botName} backend listening on port ${PORT}`);
-    restoreSavedSessions();
+    console.log(`${store.getState().botName} listening on port ${PORT}`);
   });
 }
 
@@ -1402,9 +954,7 @@ module.exports = {
   ALL_100_COMMANDS,
   buildMenuText,
   parseCommand,
-  handleIncomingMessage,
   createWebServer,
   requestRealWhatsAppPairingCode,
-  startOrPairWhatsAppSession,
   getConnectedSessionCount,
 };
