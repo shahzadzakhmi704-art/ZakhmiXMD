@@ -27,6 +27,7 @@ const linkWarningMap = new Map();
 let lastConnectionError = null;
 let antiDeleteEnabled = true;
 let antiLinkEnabled = false;
+let mePoetryIndex = 0;
 
 const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
 const TEMP_ROOT = path.join(os.tmpdir(), "shahzad-007-media");
@@ -34,11 +35,21 @@ const MEDIA_FOLDER = path.join(process.cwd(), "bot/media");
 fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
 fs.mkdirSync(TEMP_ROOT, { recursive: true });
 
-// مقررہ آڈیو فائلیں
 const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
 const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
 const ME_AUDIO = "AUD-20261212-WA0093.opus";
 const SINGLE_MAIL_AUDIO = "AUD-20261212-WA0093.opus";
+
+const URDU_SARAIKI_POETRY_LIST = [
+  "✨ *شہزاد زخمی 007*\n\nٹُٹ کے وی جو مسکراندے رہندے نے\nاصل وچ اوہو دل دے سب توں زیادہ زخمی ہوندے نے۔ 💔🥀",
+  "✨ *شہزاد زخمی 007*\n\nاساں تے ہر راہ وچ پھل وچھائے سن\nپر لوکاں دے قدماں وچ ہمیشہ کنڈے ہی آئے سن۔ 🌹🖤",
+  "✨ *شہزاد زخمی 007*\n\nراتاں جاگ کے وی جے کوئی یاد نہ کرے\nتے فیر نیند وی آنکھاں توں روٹھ جاندی ہے۔ 🌙💫",
+  "✨ *شہزاد زخمی 007*\n\nچہرے تے ہاسے تے دل وچ طوفان رکھنا\nایہہ ہنر وی ہر کسے دے حصے نہیں آندا۔ ⚡🔥",
+  "✨ *شہزاد زخمی 007*\n\nسجنڑ بدلن تے کوئی گلہ نہیں ہوندا\nگلہ تے اوس ویلے ہوندے جدوں وقت بدل ویندا ہے۔ ⏳💔",
+  "✨ *شہزاد زخمی 007*\n\nخاموشی وی اک زبان ہوندی اے\nجیہڑی صرف اوہو سمجھدے نے جیہڑے دل نال سنڑدے نے۔ 🤍🎶",
+  "✨ *شہزاد زخمی 007*\n\nاساں تے اپنا آپ وی ہار بیٹھے\nتے اوہناں نوں فیر وی یقین نہ آیا۔ 🥀✨",
+  "✨ *شہزاد زخمی 007*\n\nزخم بھر وی جان تے نشان رہ جاندے نے\nکچھ رشتے ٹٹ وی جان تے ارمان رہ جاندے نے۔ 🖤🌧️",
+];
 
 const COMMAND_REACTIONS = {
   menu: "📜",
@@ -87,6 +98,63 @@ function getConnectedSessionCount() {
 
 function getActiveSessionNumbers() {
   return Array.from(connectedNumbers);
+}
+
+function formatUptimeReadable(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return `${h}h ${m}m ${s}s`;
+}
+
+function buildStyledBotMenu(state) {
+  const botTitle = (state?.botName || config.botName || "Shahzad Zakhmi 007").toUpperCase();
+  const ownerTitle = (state?.ownerName || config.ownerName || "Shahzad MD").toUpperCase();
+  const modeVal = (state?.mode || "PUBLIC").toLowerCase();
+  const prefixVal = state?.prefix || ".";
+  const cmdCount = ALL_100_COMMANDS.length;
+  const uptimeStr = formatUptimeReadable(Date.now() - startTime);
+
+  return [
+    `${botTitle} 🚩`,
+    "",
+    "بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ",
+    "إِيَّاكَ نَعْبُدُ وَ إِيَّاكَ نَسْتَعِيْنُ ☝️",
+    "",
+    "─────── ⸨ ✦ SYSTEM INFO ✦ ⸩ ───────",
+    "",
+    `│ 🤖 BOT NAME : ${botTitle} 🚩`,
+    `│ 👤 OWNER    : ${ownerTitle} 🚩`,
+    `│ ⏱️ UPTIME   : ${uptimeStr}`,
+    `│ 📜 CMDS     : ${cmdCount}`,
+    `│ 🌐 MODE     : ${modeVal}`,
+    `│ ⚙️ PREFIX   : ${prefixVal}`,
+    "",
+    "─────── ⸨ ✦ MAIN COMMANDS ✦ ⸩ ───────",
+    "",
+    "│ 📜 .menu / .m",
+    "│ 👑 .owner",
+    "│ ✨ .me (New Poetry)",
+    "│ 💌 .mail",
+    "│ 🎵 .play / .song <name>",
+    "│ 🎨 .s / .sticker",
+    "│ 👁️ .vv (View Once)",
+    "│ 🛡️ .antidelete on/off",
+    "│ 🔗 .antilink on/off",
+    "│ ⚙️ .mode public/private",
+    "│ 💀 .tagall",
+    "│ 👾 .donthack",
+    "│ 🔐 .pair <number>",
+    "",
+    "──────────────────────────────",
+  ].join("\n");
+}
+
+function getNextUniquePoetry() {
+  const poem = URDU_SARAIKI_POETRY_LIST[mePoetryIndex % URDU_SARAIKI_POETRY_LIST.length];
+  mePoetryIndex += 1;
+  return poem;
 }
 
 function buildForwardedChannelContext() {
@@ -228,6 +296,48 @@ async function convertBufferWithFfmpeg(inputBuffer, inExt, outExt, extraArgs = [
   }
 }
 
+async function createStickerBufferSmart(inputBuffer, mediaKind) {
+  try {
+    return await convertBufferWithFfmpeg(
+      inputBuffer,
+      mediaKind === "video" ? "mp4" : "jpg",
+      "webp",
+      [
+        "-vf",
+        "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
+        "-vcodec",
+        "libwebp",
+        "-lossless",
+        "0",
+        "-compression_level",
+        "4",
+        "-q:v",
+        "80",
+        "-loop",
+        "0",
+        "-preset",
+        "default",
+        "-an",
+        "-vsync",
+        "0",
+      ]
+    );
+  } catch {
+    try {
+      const sharp = require("sharp");
+      return await sharp(inputBuffer)
+        .resize(512, 512, {
+          fit: "contain",
+          background: { r: 0, g: 0, b: 0, alpha: 0 },
+        })
+        .webp({ quality: 80 })
+        .toBuffer();
+    } catch {
+      return null;
+    }
+  }
+}
+
 async function processMediaCommand(sock, chatId, msg, result) {
   const targetMessage = unwrapViewOnceMessage(result.quotedMsg?.message || msg?.message);
   let downloaded = null;
@@ -240,7 +350,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
   if (!downloaded || !downloaded.buffer?.length) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ میڈیا نہیں مل سکی۔ تصویر، ویڈیو یا آڈیو کا ریپلائی کریں یا کیپشن میں کمانڈ لکھیں۔" },
+      { text: "❌ میڈیا نہیں مل سکی۔ تصویر یا ویڈیو کا ریپلائی کریں یا کیپشن میں `.s` لکھیں۔" },
       { quoted: msg }
     );
     return;
@@ -250,38 +360,15 @@ async function processMediaCommand(sock, chatId, msg, result) {
   const buf = downloaded.buffer;
 
   if (tool === "s" || tool === "sticker" || tool === "as") {
-    try {
-      const webpBuf = await convertBufferWithFfmpeg(
-        buf,
-        downloaded.kind === "video" ? "mp4" : "jpg",
-        "webp",
-        [
-          "-vf",
-          "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
-          "-vcodec",
-          "libwebp",
-          "-lossless",
-          "0",
-          "-compression_level",
-          "4",
-          "-q:v",
-          "80",
-          "-loop",
-          "0",
-          "-preset",
-          "default",
-          "-an",
-          "-vsync",
-          "0",
-        ]
-      );
-      await sock.sendMessage(chatId, { sticker: webpBuf }, { quoted: msg });
-    } catch (err) {
-      await sock.sendMessage(
-        chatId,
-        { text: `⚠️ اسٹیکر نہیں بن سکا (${err?.message || "ffmpeg/webp issue"})۔ براہِ مہربانی سرور پر ffmpeg چیک کریں۔` },
-        { quoted: msg }
-      );
+    const stickerBuf = await createStickerBufferSmart(buf, downloaded.kind);
+    if (stickerBuf) {
+      await sock.sendMessage(chatId, { sticker: stickerBuf }, { quoted: msg });
+    } else if (downloaded.kind === "image") {
+      await sock.sendMessage(chatId, { sticker: buf }, { quoted: msg }).catch(async () => {
+        await sock.sendMessage(chatId, { image: buf, caption: "🎨 Sticker output" }, { quoted: msg });
+      });
+    } else {
+      await sock.sendMessage(chatId, { text: "⚠️ سرور پر اسٹیکر کنورٹر دستیاب نہیں ہے۔" }, { quoted: msg });
     }
     return;
   }
@@ -377,6 +464,103 @@ async function openViewOnceMedia(sock, chatId, msg, quotedMsg) {
   }
 }
 
+async function fetchBestSongTrack(query) {
+  const cleanQuery = String(query || "").trim();
+
+  // 1) Deezer Search (اکثر ٹریکس کے لیے بہترین میچ اور آڈیو)
+  try {
+    const dzResp = await fetch(
+      `https://api.deezer.com/search?q=${encodeURIComponent(cleanQuery)}&limit=5`
+    );
+    if (dzResp.ok) {
+      const dzData = await dzResp.json();
+      const tracks = Array.isArray(dzData?.data) ? dzData.data : [];
+      if (tracks.length > 0) {
+        const picked = tracks[Math.floor(Math.random() * Math.min(2, tracks.length))];
+        const durationSec = Number(picked.duration || 0);
+        const minStr = `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, "0")}`;
+        const lines = [
+          "🎶 *SONG / TRACK DETAILS*",
+          `• *Track:* ${picked.title || cleanQuery}`,
+          `• *Artist:* ${picked.artist?.name || "Unknown"}`,
+          `• *Album:* ${picked.album?.title || "Single"}`,
+          durationSec ? `• *Duration:* ${minStr}` : "",
+          picked.link ? `• *Link:* ${picked.link}` : "",
+        ].filter(Boolean);
+
+        let audioBuffer = null;
+        if (picked.preview) {
+          try {
+            const aResp = await fetch(picked.preview);
+            if (aResp.ok) {
+              const ab = await aResp.arrayBuffer();
+              if (ab.byteLength > 0) audioBuffer = Buffer.from(ab);
+            }
+          } catch {
+            // ignore audio fetch error
+          }
+        }
+
+        return {
+          text: lines.join("\n"),
+          imageUrl: picked.album?.cover_xl || picked.album?.cover_big || null,
+          audioBuffer,
+          audioUrl: picked.preview || null,
+        };
+      }
+    }
+  } catch {
+    // fallback to iTunes
+  }
+
+  // 2) iTunes Fallback
+  const searchResp = await fetch(
+    `https://itunes.apple.com/search?term=${encodeURIComponent(cleanQuery)}&media=music&limit=5`
+  );
+  if (searchResp.ok) {
+    const searchData = await searchResp.json();
+    const list = Array.isArray(searchData?.results) ? searchData.results : [];
+    const first = list[0];
+    if (first) {
+      const artworkUrl = first.artworkUrl100
+        ? String(first.artworkUrl100).replace("100x100bb", "600x600bb")
+        : null;
+      const lines = [
+        "🎶 *SONG / TRACK DETAILS*",
+        `• *Track:* ${first.trackName || cleanQuery}`,
+        `• *Artist:* ${first.artistName || "Unknown"}`,
+        `• *Album:* ${first.collectionName || "Single"}`,
+        first.releaseDate ? `• *Released:* ${String(first.releaseDate).slice(0, 10)}` : "",
+        first.trackViewUrl ? `• *Link:* ${first.trackViewUrl}` : "",
+      ].filter(Boolean);
+
+      let audioBuffer = null;
+      if (first.previewUrl) {
+        try {
+          const audioResp = await fetch(first.previewUrl);
+          if (audioResp.ok) {
+            const arrBuf = await audioResp.arrayBuffer();
+            if (arrBuf.byteLength > 0) {
+              audioBuffer = Buffer.from(arrBuf);
+            }
+          }
+        } catch {
+          // ignore audio fetch error
+        }
+      }
+
+      return {
+        text: lines.join("\n"),
+        imageUrl: artworkUrl,
+        audioBuffer,
+        audioUrl: first.previewUrl || null,
+      };
+    }
+  }
+
+  return { text: `🎵 No media track found right now for *${cleanQuery}*. Please try another song title.` };
+}
+
 async function executeSearchOrMusic(result) {
   const provider = result.provider;
   const query = result.query;
@@ -444,51 +628,7 @@ async function executeSearchOrMusic(result) {
   }
 
   if (provider === "play" || provider === "song" || provider === "music" || provider === "ytsearch") {
-    const searchResp = await fetch(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&limit=5`
-    );
-    if (searchResp.ok) {
-      const searchData = await searchResp.json();
-      const first = searchData?.results?.[0];
-      if (first) {
-        const artworkUrl = first.artworkUrl100
-          ? String(first.artworkUrl100).replace("100x100bb", "600x600bb")
-          : null;
-        const lines = [
-          `🎶 *${provider.toUpperCase()} DETAILS*`,
-          `• *Track:* ${first.trackName || query}`,
-          `• *Artist:* ${first.artistName || "Unknown"}`,
-          `• *Album:* ${first.collectionName || "Single"}`,
-          first.releaseDate ? `• *Released:* ${String(first.releaseDate).slice(0, 10)}` : "",
-          first.previewUrl ? `• *Audio Stream:* ${first.previewUrl}` : "",
-          first.trackViewUrl ? `• *Link:* ${first.trackViewUrl}` : "",
-        ].filter(Boolean);
-
-        let audioBuffer = null;
-        if (provider !== "ytsearch" && first.previewUrl) {
-          try {
-            const audioResp = await fetch(first.previewUrl);
-            if (audioResp.ok) {
-              const arrBuf = await audioResp.arrayBuffer();
-              if (arrBuf.byteLength > 0) {
-                audioBuffer = Buffer.from(arrBuf);
-              }
-            }
-          } catch {
-            // fallback to URL or text details
-          }
-        }
-
-        return {
-          text: lines.join("\n"),
-          imageUrl: artworkUrl,
-          audioBuffer,
-          audioUrl: provider !== "ytsearch" ? first.previewUrl || null : null,
-          title: `${first.trackName || query} - ${first.artistName || ""}`.trim(),
-        };
-      }
-    }
-    return { text: `🎵 No media track found right now for *${query}*. Please try another song title.` };
+    return fetchBestSongTrack(query);
   }
 
   if (provider === "lyrics") {
@@ -829,6 +969,11 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           if (parsedDirect.command === "me") {
+            await sock.sendMessage(
+              chatId,
+              { text: getNextUniquePoetry(), contextInfo: buildForwardedChannelContext() },
+              { quoted: msg }
+            );
             await sendLocalAudioFile(sock, chatId, ME_AUDIO, msg, false);
             continue;
           }
@@ -959,9 +1104,10 @@ async function attachSocketEvents(sock, cleanNumber) {
 
         if (result.type === "menu") {
           const contextInfo = buildForwardedChannelContext();
+          const styledMenuText = buildStyledBotMenu(state);
           const captionWithChannel = config.officialChannelUrl
-            ? `${result.text}\n\n📢 *Channel:* ${config.officialChannelUrl}`
-            : result.text;
+            ? `${styledMenuText}\n📢 *CHANNEL* : ${config.officialChannelUrl}`
+            : styledMenuText;
 
           if (config.officialDpUrl && typeof sock.sendMessage === "function") {
             await sock
