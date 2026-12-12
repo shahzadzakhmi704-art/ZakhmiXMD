@@ -201,11 +201,21 @@ async function processMediaCommand(sock, chatId, msg, result) {
       );
       await sock.sendMessage(chatId, { sticker: webpBuf }, { quoted: msg });
     } catch (err) {
-      await sock.sendMessage(
-        chatId,
-        { text: `⚠️ Sticker conversion failed (${err.message || "ffmpeg required on server"}).` },
-        { quoted: msg }
-      );
+      if (downloaded.kind === "image") {
+        await sock.sendMessage(chatId, { sticker: buf }, { quoted: msg }).catch(async () => {
+          await sock.sendMessage(
+            chatId,
+            { text: `⚠️ Sticker conversion failed (${err.message || "ffmpeg required on server"}).` },
+            { quoted: msg }
+          );
+        });
+      } else {
+        await sock.sendMessage(
+          chatId,
+          { text: `⚠️ Video/media sticker requires ffmpeg on the server (${err.message || "failed"}).` },
+          { quoted: msg }
+        );
+      }
     }
     return;
   }
@@ -716,6 +726,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           if (targetSock) {
             try {
               if (typeof targetSock.logout === "function") await targetSock.logout();
+              targetSock.ev.removeAllListeners();
               targetSock.end(undefined);
             } catch {
               // ignore logout error
@@ -862,7 +873,9 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
       console.log(`[ShahzadXMD] Session connected for +${cleanNumber}`);
     } else if (connection === "close") {
       connectedNumbers.delete(cleanNumber);
-      activeSockets.delete(cleanNumber);
+      if (activeSockets.get(cleanNumber) === sock) {
+        activeSockets.delete(cleanNumber);
+      }
       const code = lastDisconnect?.error?.output?.statusCode || lastDisconnect?.error?.statusCode;
       lastConnectionError = lastDisconnect?.error?.message || `Disconnected (code ${code || "unknown"})`;
       if (code !== DisconnectReason?.loggedOut && sock.authState?.creds?.registered) {
