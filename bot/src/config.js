@@ -3,7 +3,7 @@ require("dotenv").config();
 const config = {
   botName: process.env.BOT_NAME || "Shahzad Zakhmi 007",
   ownerName: process.env.OWNER_NAME || "Shahzad MD",
-  ownerNumber: process.env.OWNER_NUMBER || "",
+  ownerNumber: process.env.OWNER_NUMBER || "923256326517",
   dashboardName: process.env.DASHBOARD_NAME || "Shahzad MD",
   prefix: (process.env.BOT_PREFIX || ".").trim() || ".",
   version: process.env.BOT_VERSION || "007 V1.0",
