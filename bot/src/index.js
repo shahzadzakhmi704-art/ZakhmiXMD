@@ -34,6 +34,7 @@ const MEDIA_FOLDER = path.join(process.cwd(), "bot/media");
 fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
 fs.mkdirSync(TEMP_ROOT, { recursive: true });
 
+// مقررہ آڈیو فائلیں
 const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
 const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
 const ME_AUDIO = "AUD-20261212-WA0093.opus";
@@ -239,7 +240,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
   if (!downloaded || !downloaded.buffer?.length) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ Could not read media. Please send or reply directly to a photo, video, audio, or sticker." },
+      { text: "❌ میڈیا نہیں مل سکی۔ تصویر، ویڈیو یا آڈیو کا ریپلائی کریں یا کیپشن میں کمانڈ لکھیں۔" },
       { quoted: msg }
     );
     return;
@@ -264,7 +265,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
           "-compression_level",
           "4",
           "-q:v",
-          "75",
+          "80",
           "-loop",
           "0",
           "-preset",
@@ -275,12 +276,12 @@ async function processMediaCommand(sock, chatId, msg, result) {
         ]
       );
       await sock.sendMessage(chatId, { sticker: webpBuf }, { quoted: msg });
-    } catch {
-      if (downloaded.kind === "video") {
-        await sock.sendMessage(chatId, { video: buf, caption: "🎬 Media output" }, { quoted: msg }).catch(() => {});
-      } else {
-        await sock.sendMessage(chatId, { image: buf, caption: "🖼️ Sticker source image" }, { quoted: msg }).catch(() => {});
-      }
+    } catch (err) {
+      await sock.sendMessage(
+        chatId,
+        { text: `⚠️ اسٹیکر نہیں بن سکا (${err?.message || "ffmpeg/webp issue"})۔ براہِ مہربانی سرور پر ffmpeg چیک کریں۔` },
+        { quoted: msg }
+      );
     }
     return;
   }
@@ -444,7 +445,7 @@ async function executeSearchOrMusic(result) {
 
   if (provider === "play" || provider === "song" || provider === "music" || provider === "ytsearch") {
     const searchResp = await fetch(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&limit=3`
+      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&limit=5`
     );
     if (searchResp.ok) {
       const searchData = await searchResp.json();
@@ -634,20 +635,6 @@ function cacheMessageForAntiDelete(msg) {
   } catch {
     // ignore cache error
   }
-}
-
-async function sendVoiceNoteIfPresent(sock, chatId, result, msg) {
-  if (!result || !result.audio || typeof sock.sendMessage !== "function") return;
-  await sock.sendMessage(
-    chatId,
-    {
-      audio: result.audio,
-      mimetype: result.mimetype || "audio/mpeg",
-      ptt: result.ptt !== undefined ? Boolean(result.ptt) : true,
-      mentions: Array.isArray(result.mentions) ? result.mentions : undefined,
-    },
-    { quoted: msg }
-  );
 }
 
 async function handleIncomingMessage({
@@ -995,7 +982,6 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
-          await sendVoiceNoteIfPresent(sock, chatId, result, msg);
           continue;
         }
 
@@ -1008,13 +994,21 @@ async function attachSocketEvents(sock, cleanNumber) {
             );
           }
           await sendLocalAudioFile(sock, chatId, OWNER_AUDIO, msg, false);
-          await sendVoiceNoteIfPresent(sock, chatId, result, msg);
           continue;
         }
 
         if (result.type === "audio") {
-          if (result.audio) {
-            await sendVoiceNoteIfPresent(sock, chatId, result, msg);
+          if (result.audio && typeof sock.sendMessage === "function") {
+            await sock.sendMessage(
+              chatId,
+              {
+                audio: result.audio,
+                mimetype: result.mimetype || "audio/mpeg",
+                ptt: result.ptt !== undefined ? Boolean(result.ptt) : true,
+                mentions: Array.isArray(result.mentions) ? result.mentions : undefined,
+              },
+              { quoted: msg }
+            );
           } else if (result.text && typeof sock.sendMessage === "function") {
             await sock.sendMessage(chatId, { text: result.text }, { quoted: msg });
           }
