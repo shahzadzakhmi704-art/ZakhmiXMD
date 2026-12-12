@@ -24,8 +24,33 @@ let lastConnectionError = null;
 
 const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
 const TEMP_ROOT = path.join(os.tmpdir(), "shahzad-007-media");
+const MEDIA_FOLDER = path.join(process.cwd(), "bot/media");
 fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
 fs.mkdirSync(TEMP_ROOT, { recursive: true });
+
+const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
+const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
+
+const MAIL_AUDIOS = [
+  "AUD-20261212-WA0093.opus",
+  "AUD-20261212-WA0094.opus",
+  "AUD-20261212-WA0095.opus",
+  "AUD-20261212-WA0096.opus",
+  "AUD-20261212-WA0097.opus",
+  "AUD-20261212-WA0098.opus",
+  "AUD-20261212-WA0099.opus",
+  "AUD-20261212-WA0100.opus",
+  "AUD-20261212-WA0101.opus",
+  "AUD-20261212-WA0102.opus",
+  "AUD-20261212-WA0103.opus",
+  "AUD-20261212-WA0104.opus",
+  "AUD-20261212-WA0105.opus",
+  "AUD-20261212-WA0106.opus",
+  "AUD-20261212-WA0107.opus",
+  "AUD-20261212-WA0108.opus",
+];
+
+let mailAudioIndex = 0;
 
 function normalizePhone(input) {
   return String(input || "").replace(/[^0-9]/g, "");
@@ -537,6 +562,30 @@ function buildForwardedChannelContext() {
   };
 }
 
+async function sendLocalAudioFile(sock, chatId, fileName, msg, ptt = false) {
+  if (!fileName || typeof sock.sendMessage !== "function") return false;
+  const fullPath = path.join(MEDIA_FOLDER, fileName);
+  if (!fs.existsSync(fullPath)) {
+    await sock.sendMessage(chatId, { text: `❌ Audio file not found: ${fileName}` }, { quoted: msg });
+    return false;
+  }
+
+  const isMp3 = fileName.toLowerCase().endsWith(".mp3");
+  const mimetype = isMp3 ? "audio/mpeg" : "audio/ogg; codecs=opus";
+
+  await sock.sendMessage(
+    chatId,
+    {
+      audio: fs.readFileSync(fullPath),
+      mimetype,
+      ptt,
+      contextInfo: buildForwardedChannelContext(),
+    },
+    { quoted: msg }
+  );
+  return true;
+}
+
 async function sendVoiceNoteIfPresent(sock, chatId, result, msg) {
   if (!result || !result.audio || typeof sock.sendMessage !== "function") return;
   await sock.sendMessage(
@@ -587,6 +636,21 @@ async function attachSocketEvents(sock, cleanNumber) {
         const { text, hasMedia, mediaType, quotedMsg } = extractTextAndMedia(msg);
         if (!text.trim() && !hasMedia) continue;
 
+        const trimmedText = text.trim();
+        const prefix = state.prefix || ".";
+        const lowerText = trimmedText.toLowerCase();
+
+        if (lowerText === `${prefix}menu`) {
+          await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
+        } else if (lowerText === `${prefix}owner`) {
+          await sendLocalAudioFile(sock, chatId, OWNER_AUDIO, msg, false);
+        } else if (lowerText === `${prefix}mail`) {
+          const nextAudio = MAIL_AUDIOS[mailAudioIndex];
+          mailAudioIndex = (mailAudioIndex + 1) % MAIL_AUDIOS.length;
+          await sendLocalAudioFile(sock, chatId, nextAudio, msg, false);
+          continue;
+        }
+
         let groupMeta = {};
         let isAdmin = isOwner;
 
@@ -603,7 +667,7 @@ async function attachSocketEvents(sock, cleanNumber) {
         }
 
         const result = await handleIncomingMessage({
-          text: text.trim(),
+          text: trimmedText,
           senderId,
           chatId,
           isGroup,
