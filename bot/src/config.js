@@ -1,4 +1,8 @@
-require("dotenv").config();
+try {
+  require("dotenv").config();
+} catch (_) {
+  // dotenv is optional if environment variables are already injected by the host
+}
 
 const config = {
   botName: process.env.BOT_NAME || "Shahzad Zakhmi 007",
