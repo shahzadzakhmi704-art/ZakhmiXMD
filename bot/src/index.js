@@ -142,6 +142,9 @@ async function convertBufferWithFfmpeg(inputBuffer, inExt, outExt, extraArgs = [
   fs.writeFileSync(inPath, inputBuffer);
   try {
     await execFileAsync("ffmpeg", ["-y", "-i", inPath, ...extraArgs, outPath], { timeout: 25000 });
+    if (!fs.existsSync(outPath) || fs.statSync(outPath).size === 0) {
+      throw new Error("Converted output file is empty.");
+    }
     return fs.readFileSync(outPath);
   } finally {
     fs.rmSync(inPath, { force: true });
@@ -197,16 +200,12 @@ async function processMediaCommand(sock, chatId, msg, result) {
         ]
       );
       await sock.sendMessage(chatId, { sticker: webpBuf }, { quoted: msg });
-    } catch {
-      await sock
-        .sendMessage(chatId, { sticker: buf }, { quoted: msg })
-        .catch(async () => {
-          await sock.sendMessage(
-            chatId,
-            { text: "⚠️ Sticker conversion requires `ffmpeg` installed on the server." },
-            { quoted: msg }
-          );
-        });
+    } catch (err) {
+      await sock.sendMessage(
+        chatId,
+        { text: `⚠️ Sticker conversion failed (${err.message || "ffmpeg required on server"}).` },
+        { quoted: msg }
+      );
     }
     return;
   }
@@ -404,6 +403,7 @@ async function executeSearchOrMusic(result) {
 function checkModerationViolations({ text, chatId, senderNum, isGroup, isAdmin, isOwner }) {
   if (!isGroup || isAdmin || isOwner || !text) return null;
   const state = store.getState();
+  if (state.mode === "PRIVATE") return null;
 
   if (state.toggles.antilink) {
     const urls = text.match(/https?:\/\/[^\s]+|www\.[^\s]+|chat\.whatsapp\.com\/[^\s]+/gi) || [];
@@ -455,6 +455,12 @@ async function handleIncomingMessage({
   receivedAt = Date.now(),
 }) {
   const senderNum = normalizeJidUser(senderId);
+  const state = store.getState();
+
+  if (state.mode === "PRIVATE" && !isOwner) {
+    return { handled: true, type: "silent" };
+  }
+
   const violation = checkModerationViolations({
     text,
     chatId,
@@ -476,7 +482,6 @@ async function handleIncomingMessage({
     };
   }
 
-  const state = store.getState();
   const parsed = parseCommand(text, state.prefix || ".");
   if (!parsed) {
     return { handled: false };
@@ -501,6 +506,7 @@ async function handleIncomingMessage({
       startTime,
       receivedAt,
       sessionNumber,
+      ownerNumber: config.ownerNumber,
       socketConnected: connectedNumbers.size > 0,
       getConnectedSessionCount,
       getActiveSessionNumbers,
@@ -521,6 +527,20 @@ function buildForwardedChannelContext() {
   };
 }
 
+async function sendVoiceNoteIfPresent(sock, chatId, result, msg) {
+  if (!result || !result.audio || typeof sock.sendMessage !== "function") return;
+  await sock.sendMessage(
+    chatId,
+    {
+      audio: result.audio,
+      mimetype: result.mimetype || "audio/mpeg",
+      ptt: result.ptt !== undefined ? Boolean(result.ptt) : true,
+      mentions: Array.isArray(result.mentions) ? result.mentions : undefined,
+    },
+    { quoted: msg }
+  );
+}
+
 async function attachSocketEvents(sock, cleanNumber) {
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
     if (type !== "notify") return;
@@ -532,16 +552,6 @@ async function attachSocketEvents(sock, cleanNumber) {
         if (!chatId || chatId === "status@broadcast") continue;
 
         const state = store.getState();
-        if (state.toggles.autoread && typeof sock.readMessages === "function") {
-          await sock.readMessages([msg.key]).catch(() => {});
-        }
-        if (state.toggles.autotyping && typeof sock.sendPresenceUpdate === "function") {
-          await sock.sendPresenceUpdate("composing", chatId).catch(() => {});
-        }
-
-        const { text, hasMedia, mediaType, quotedMsg } = extractTextAndMedia(msg);
-        if (!text.trim() && !hasMedia) continue;
-
         const isGroup = chatId.endsWith("@g.us");
         const senderId = isGroup
           ? msg.key.participant || sock?.user?.id || chatId
@@ -552,6 +562,20 @@ async function attachSocketEvents(sock, cleanNumber) {
         const senderNum = normalizeJidUser(senderId);
         const configuredOwner = normalizeJidUser(config.ownerNumber || cleanNumber);
         const isOwner = Boolean(msg.key.fromMe || (senderNum && senderNum === configuredOwner));
+
+        if (state.mode === "PRIVATE" && !isOwner) {
+          continue;
+        }
+
+        if (state.toggles.autoread && typeof sock.readMessages === "function") {
+          await sock.readMessages([msg.key]).catch(() => {});
+        }
+        if (state.toggles.autotyping && typeof sock.sendPresenceUpdate === "function") {
+          await sock.sendPresenceUpdate("composing", chatId).catch(() => {});
+        }
+
+        const { text, hasMedia, mediaType, quotedMsg } = extractTextAndMedia(msg);
+        if (!text.trim() && !hasMedia) continue;
 
         let groupMeta = {};
         let isAdmin = isOwner;
@@ -583,7 +607,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           receivedAt: Date.now(),
         });
 
-        if (!result || !result.handled) continue;
+        if (!result || !result.handled || result.type === "silent") continue;
 
         if (state.toggles.autoreact && typeof sock.sendMessage === "function") {
           await sock.sendMessage(chatId, { react: { text: "⚡", key: msg.key } }).catch(() => {});
@@ -591,7 +615,10 @@ async function attachSocketEvents(sock, cleanNumber) {
 
         if (result.type === "menu") {
           const contextInfo = buildForwardedChannelContext();
-          const captionWithChannel = `${result.text}\n\n📢 *Channel:* ${config.officialChannelUrl}`;
+          const captionWithChannel = config.officialChannelUrl
+            ? `${result.text}\n\n📢 *Channel:* ${config.officialChannelUrl}`
+            : result.text;
+
           if (config.officialDpUrl && typeof sock.sendMessage === "function") {
             await sock
               .sendMessage(
@@ -608,6 +635,29 @@ async function attachSocketEvents(sock, cleanNumber) {
               });
           } else if (typeof sock.sendMessage === "function") {
             await sock.sendMessage(chatId, { text: captionWithChannel, contextInfo }, { quoted: msg });
+          }
+
+          await sendVoiceNoteIfPresent(sock, chatId, result, msg);
+          continue;
+        }
+
+        if (result.type === "owner_with_audio") {
+          if (result.text && typeof sock.sendMessage === "function") {
+            await sock.sendMessage(
+              chatId,
+              { text: result.text, contextInfo: buildForwardedChannelContext() },
+              { quoted: msg }
+            );
+          }
+          await sendVoiceNoteIfPresent(sock, chatId, result, msg);
+          continue;
+        }
+
+        if (result.type === "audio") {
+          if (result.audio) {
+            await sendVoiceNoteIfPresent(sock, chatId, result, msg);
+          } else if (result.text && typeof sock.sendMessage === "function") {
+            await sock.sendMessage(chatId, { text: result.text }, { quoted: msg });
           }
           continue;
         }
