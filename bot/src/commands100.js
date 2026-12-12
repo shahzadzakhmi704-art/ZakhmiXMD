@@ -33,6 +33,7 @@ function getCandidateDirs() {
       __dirname,
       path.resolve(__dirname, ".."),
       path.resolve(__dirname, "../.."),
+      path.resolve(__dirname, "../../.."),
       path.join(process.cwd(), "bot"),
       path.join(process.cwd(), "bot", "media", "shayari_audio"),
       path.join(process.cwd(), "media", "shayari_audio"),
@@ -71,7 +72,13 @@ function findAnyAudioFallback(excludeNames = []) {
       const audioFiles = entries.filter((name) => {
         const lower = name.toLowerCase();
         if (blocked.has(lower)) return false;
-        return lower.endsWith(".opus") || lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".m4a");
+        return (
+          lower.endsWith(".opus") ||
+          lower.endsWith(".mp3") ||
+          lower.endsWith(".ogg") ||
+          lower.endsWith(".m4a") ||
+          lower.endsWith(".wav")
+        );
       });
       if (audioFiles.length) {
         const chosen = audioFiles[Math.floor(Math.random() * audioFiles.length)];
