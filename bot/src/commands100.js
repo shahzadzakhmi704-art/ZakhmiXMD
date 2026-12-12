@@ -2,6 +2,13 @@ const os = require("os");
 const fs = require("fs");
 const path = require("path");
 
+// اگر مینیو اور اونر کی آڈیو فائلیں بھی روٹ فولڈر میں ہیں تو ان کے اصلی نام یہاں لکھیں:
+const MENU_AUDIO_FILE = "menu_audio.opus"; // یا جو نام آپ نے رکھا ہے
+const OWNER_AUDIO_FILE = "owner_audio.opus"; // یا جو نام آپ نے رکھا ہے
+
+// اونر کا نمبر:
+const OWNER_NUMBER = "+92 329 8538273";
+
 const SHAYARI_AUDIOS = [
   "AUD-20261212-WA0031.opus",
   "AUD-20261212-WA0032.opus",
@@ -22,17 +29,59 @@ const SHAYARI_AUDIOS = [
   "شہزاد_زخمی.MP3",
 ];
 
-function resolveShayariAudioPath(fileName) {
-  const cleanName = String(fileName || "");
-  const rootCandidate = path.join(process.cwd(), cleanName);
-  if (fs.existsSync(rootCandidate)) {
-    return rootCandidate;
+function findFileCaseInsensitive(dirPath, targetName) {
+  try {
+    if (!fs.existsSync(dirPath)) return null;
+    const direct = path.join(dirPath, targetName);
+    if (fs.existsSync(direct) && fs.statSync(direct).isFile()) {
+      return direct;
+    }
+    const lowerTarget = String(targetName || "").toLowerCase();
+    const entries = fs.readdirSync(dirPath);
+    const matched = entries.find((name) => name.toLowerCase() === lowerTarget);
+    if (matched) {
+      const candidate = path.join(dirPath, matched);
+      if (fs.statSync(candidate).isFile()) return candidate;
+    }
+  } catch (_) {
+    // ignore read errors
   }
-  const folderCandidate = path.join(process.cwd(), "bot", "media", "shayari_audio", cleanName);
-  if (fs.existsSync(folderCandidate)) {
-    return folderCandidate;
+  return null;
+}
+
+function resolveAudioPath(fileName) {
+  const cleanName = String(fileName || "").trim();
+  if (!cleanName) return null;
+
+  // فائلیں روٹ فولڈر (فولڈر کے باہر) میں ہیں، اس لیے پہلے روٹ چیک ہوگا
+  const searchDirs = [
+    process.cwd(),
+    path.join(process.cwd(), "bot", "media", "shayari_audio"),
+    path.join(process.cwd(), "media", "shayari_audio"),
+    path.join(process.cwd(), "bot", "media"),
+    path.join(process.cwd(), "media"),
+  ];
+
+  for (const dir of searchDirs) {
+    const found = findFileCaseInsensitive(dir, cleanName);
+    if (found) return found;
   }
-  return rootCandidate;
+
+  return null;
+}
+
+function getAudioPayload(fileName) {
+  const resolved = resolveAudioPath(fileName);
+  if (!resolved) return null;
+
+  const isMp3 = resolved.toLowerCase().endsWith(".mp3");
+  const mimetype = isMp3 ? "audio/mpeg" : "audio/ogg; codecs=opus";
+  return {
+    filePath: resolved,
+    audio: fs.readFileSync(resolved),
+    mimetype,
+    ptt: true,
+  };
 }
 
 const COMMAND_CATEGORIES = [
@@ -276,6 +325,7 @@ async function execute100Command({
   const prefix = state.prefix || ".";
   const botName = state.botName || "Shahzad Zakhmi 007";
   const ownerName = state.ownerName || "Shahzad MD";
+  const ownerNumber = runtime.ownerNumber || OWNER_NUMBER;
   const uptimeMs = Date.now() - (runtime.startTime || Date.now());
   const connectedSessions = typeof runtime.getConnectedSessionCount === "function"
     ? runtime.getConnectedSessionCount()
@@ -284,6 +334,7 @@ async function execute100Command({
 
   // 1-10 MAIN & STATUS
   if (cmd === "menu" || cmd === "m" || cmd === "help") {
+    const menuAudio = getAudioPayload(MENU_AUDIO_FILE);
     return {
       handled: true,
       type: "menu",
@@ -297,6 +348,14 @@ async function execute100Command({
         connectedSessions,
         socketConnected,
       }),
+      ...(menuAudio
+        ? {
+            audio: menuAudio.audio,
+            mimetype: menuAudio.mimetype,
+            ptt: menuAudio.ptt,
+            fileName: MENU_AUDIO_FILE,
+          }
+        : {}),
     };
   }
 
@@ -339,11 +398,29 @@ async function execute100Command({
   }
 
   if (cmd === "owner") {
+    const ownerAudio = getAudioPayload(OWNER_AUDIO_FILE);
+    const ownerText = [
+      `👑 *OWNER DETAILS*`,
+      `• *Owner Name:* ${ownerName}`,
+      `• *Owner Number:* ${ownerNumber}`,
+      `• *Bot Name:* ${botName}`,
+    ].join("\n");
+
     return {
       handled: true,
-      type: "text",
+      type: ownerAudio ? "owner_with_audio" : "text",
       to: chatId,
-      text: `👑 *Owner:* ${ownerName}\n🤖 *Bot:* ${botName}`,
+      text: ownerText,
+      ownerName,
+      ownerNumber,
+      ...(ownerAudio
+        ? {
+            audio: ownerAudio.audio,
+            mimetype: ownerAudio.mimetype,
+            ptt: ownerAudio.ptt,
+            fileName: OWNER_AUDIO_FILE,
+          }
+        : {}),
     };
   }
 
@@ -359,9 +436,9 @@ async function execute100Command({
     }
 
     const pickedFile = SHAYARI_AUDIOS[Math.floor(Math.random() * SHAYARI_AUDIOS.length)];
-    const audioPath = resolveShayariAudioPath(pickedFile);
+    const audioPayload = getAudioPayload(pickedFile);
 
-    if (!fs.existsSync(audioPath)) {
+    if (!audioPayload) {
       return {
         handled: true,
         type: "text",
@@ -370,18 +447,14 @@ async function execute100Command({
       };
     }
 
-    const isMp3 = pickedFile.toLowerCase().endsWith(".mp3");
-    const mimetype = isMp3 ? "audio/mpeg" : "audio/ogg; codecs=opus";
-    const audioBuffer = fs.readFileSync(audioPath);
-
     return {
       handled: true,
       type: "audio",
       to: chatId,
       fileName: pickedFile,
-      audio: audioBuffer,
-      mimetype,
-      ptt: true,
+      audio: audioPayload.audio,
+      mimetype: audioPayload.mimetype,
+      ptt: audioPayload.ptt,
       mentions: senderId ? [senderId] : [],
     };
   }
@@ -926,6 +999,9 @@ async function execute100Command({
 }
 
 module.exports = {
+  MENU_AUDIO_FILE,
+  OWNER_AUDIO_FILE,
+  OWNER_NUMBER,
   SHAYARI_AUDIOS,
   COMMAND_CATEGORIES,
   ALL_100_COMMANDS,
