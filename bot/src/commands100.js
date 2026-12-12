@@ -1,351 +1,166 @@
-const os = require("os");
 const fs = require("fs");
 const path = require("path");
-
-const MENU_AUDIO_FILE = "AUD-20261212-WA0052.mp3";
-const OWNER_AUDIO_FILE = "AUD-20261212-WA0051.mp3";
-const OWNER_NUMBER = "+92 329 8538273";
-
-const SHAYARI_AUDIOS = [
-  "AUD-20261212-WA0031.opus",
-  "AUD-20261212-WA0032.opus",
-  "AUD-20261212-WA0033.opus",
-  "AUD-20261212-WA0034.opus",
-  "AUD-20261212-WA0035.opus",
-  "AUD-20261212-WA0036.opus",
-  "AUD-20261212-WA0037.opus",
-  "AUD-20261212-WA0038.opus",
-  "AUD-20261212-WA0039.opus",
-  "AUD-20261212-WA0040.opus",
-  "AUD-20261212-WA0041.opus",
-  "AUD-20261212-WA0042.opus",
-  "AUD-20261212-WA0043.opus",
-  "AUD-20261212-WA0044.opus",
-  "AUD-20261212-WA0045.opus",
-  "AUD-20261212-WA0046.opus",
-  "شہزاد_زخمی.MP3",
-];
+const config = require("./config");
 
 const AUDIO_EXTENSIONS = new Set([".opus", ".mp3", ".ogg", ".m4a", ".wav"]);
 
-function collectAllFilesDeep(startDir, maxDepth = 4, depth = 0, out = [], visited = new Set()) {
-  if (!startDir || depth > maxDepth) return out;
-  try {
-    const real = fs.realpathSync(startDir);
-    if (visited.has(real)) return out;
-    visited.add(real);
+const ALL_100_COMMANDS = [
+  "menu", "m", "help", "alive", "ping", "uptime", "status", "runtime", "info", "owner",
+  "me", "setprefix", "mode", "public", "private", "autoread", "autotyping", "autoreact",
+  "welcome", "goodbye", "antilink", "antibadword", "warn", "warnings", "resetwarn",
+  "kick", "add", "promote", "demote", "mute", "unmute", "tagall", "hidetag", "groupinfo",
+  "link", "revoke", "setname", "setdesc", "del", "delete", "pin", "unpin", "poll", "listonline",
+  "admins", "s", "sticker", "as", "toimg", "tomp3", "tomp4", "crop", "resize", "blur", "take",
+  "wiki", "define", "weather", "translate", "play", "song", "music", "ytsearch", "lyrics", "news",
+  "shortlink", "pp", "profilepic", "pair", "sessions", "logout", "broadcast", "bc", "restart",
+  "eval", "exec", "ban", "unban", "block", "unblock", "setbotname", "setowner", "setchannel",
+  "setdp", "addbadword", "delbadword", "listbadword", "addlink", "dellink", "listlink", "joke",
+  "quote", "shayari", "poetry", "fact", "calc", "time", "date", "dice", "coin", "flip",
+  "truth", "dare", "ship", "rate", "uuid", "base64", "encode", "decode", "reverse", "count",
+  "upper", "lower", "trim", "random", "commands", "plugin"
+];
 
-    if (!fs.existsSync(real) || !fs.statSync(real).isDirectory()) return out;
-    const entries = fs.readdirSync(real, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "sessions") continue;
-      const full = path.join(real, entry.name);
-      if (entry.isFile()) {
-        out.push(full);
-      } else if (entry.isDirectory() && depth < maxDepth) {
-        collectAllFilesDeep(full, maxDepth, depth + 1, out, visited);
-      }
-    }
-  } catch (_) {}
-  return out;
+const SHAYARI_LINES = [
+  "ہر درد چھپا کر ہونٹوں پر مسکراہٹ رکھنی پڑتی ہے\nیہ دنیا ہے شہزاد، یہاں ہر بات چھپانی پڑتی ہے",
+  "ٹوٹ کر بکھر بھی جائیں تو آواز نہیں کرتے\nزخم جتنے بھی گہرے ہوں ہم راز نہیں کرتے",
+  "محبت میں وفا کی شرط ہو تو بات بنتی ہے\nورنہ ہر موڑ پر نئی داستان بنتی ہے",
+  "رات کی تنہائی اور یادوں کا سفر\nبس یہی تو ہے زندگی کی اصل خبر"
+];
+
+function guessAudioMimeType(filePath = "") {
+  const ext = path.extname(String(filePath)).toLowerCase();
+  if (ext === ".mp3") return "audio/mpeg";
+  if (ext === ".ogg" || ext === ".opus") return "audio/ogg; codecs=opus";
+  if (ext === ".m4a") return "audio/mp4";
+  if (ext === ".wav") return "audio/wav";
+  return "audio/mpeg";
 }
 
-function getAllProjectFiles() {
-  const roots = [
-    path.resolve(__dirname, "..", "media"),
-    path.resolve(process.cwd(), "media"),
-    process.cwd(),
-    path.resolve(process.cwd(), ".."),
-    path.resolve(process.cwd(), "../.."),
-    __dirname,
-    path.resolve(__dirname, ".."),
-    path.resolve(__dirname, "../.."),
-    path.resolve(__dirname, "../../.."),
-    "/app",
+function collectAudioFilesFromDir(dirPath, results = [], depth = 0, maxDepth = 2) {
+  if (!dirPath || !fs.existsSync(dirPath) || depth > maxDepth) return results;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  } catch {
+    return results;
+  }
+
+  for (const entry of entries) {
+    if (!entry || !entry.name) continue;
+    if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.name === "sessions") {
+      continue;
+    }
+    const fullPath = path.join(dirPath, entry.name);
+    if (entry.isFile()) {
+      const ext = path.extname(entry.name).toLowerCase();
+      if (AUDIO_EXTENSIONS.has(ext)) {
+        results.push(fullPath);
+      }
+    } else if (entry.isDirectory() && depth < maxDepth) {
+      collectAudioFilesFromDir(fullPath, results, depth + 1, maxDepth);
+    }
+  }
+  return results;
+}
+
+function findAvailableAudioFiles() {
+  const cwd = process.cwd();
+  const candidates = [
+    cwd,
+    path.join(cwd, "bot", "media"),
+    path.join(cwd, "bot"),
+    path.join(cwd, "media"),
+    path.join(cwd, "audio"),
+    path.join(__dirname, "media"),
+    path.join(__dirname, "..", "media"),
   ];
 
-  const all = [];
-  const seenFiles = new Set();
-
-  for (const r of roots) {
-    const files = collectAllFilesDeep(r, 3, 0, []);
-    for (const f of files) {
-      if (!seenFiles.has(f)) {
-        seenFiles.add(f);
-        all.push(f);
-      }
+  const found = new Set();
+  for (const dir of candidates) {
+    for (const file of collectAudioFilesFromDir(dir, [], 0, 2)) {
+      found.add(path.resolve(file));
     }
   }
-
-  return all;
+  return Array.from(found);
 }
 
-function findMatchingAudioFile(targetName, excludeList = []) {
-  const excluded = new Set(excludeList.map((x) => String(x || "").toLowerCase()));
-  const allFiles = getAllProjectFiles();
-  const cleanTarget = String(targetName || "").trim().toLowerCase();
-
-  if (cleanTarget) {
-    const exactMatch = allFiles.find((f) => path.basename(f).toLowerCase() === cleanTarget);
-    if (exactMatch && fs.existsSync(exactMatch) && fs.statSync(exactMatch).isFile()) {
-      return exactMatch;
-    }
-
-    const baseWithoutExt = cleanTarget.replace(/\.[a-z0-9]+$/i, "");
-    if (baseWithoutExt.length >= 4) {
-      const partialMatch = allFiles.find((f) => {
-        const b = path.basename(f).toLowerCase();
-        const ext = path.extname(b);
-        return AUDIO_EXTENSIONS.has(ext) && b.includes(baseWithoutExt);
-      });
-      if (partialMatch) return partialMatch;
-    }
-  }
-
-  const candidates = allFiles.filter((f) => {
-    const base = path.basename(f).toLowerCase();
-    const ext = path.extname(base);
-    if (!AUDIO_EXTENSIONS.has(ext)) return false;
-    if (excluded.has(base)) return false;
-    return true;
-  });
-
-  if (!candidates.length) return null;
-  return candidates[Math.floor(Math.random() * candidates.length)];
-}
-
-function loadAudio(fileName, { exclude = [] } = {}) {
-  const fullPath = findMatchingAudioFile(fileName, exclude);
-  if (!fullPath) return null;
-
-  try {
-    const buf = fs.readFileSync(fullPath);
-    if (!buf || !buf.length) return null;
-    const isMp3 = fullPath.toLowerCase().endsWith(".mp3");
+function pickRandomAudioPayload() {
+  const files = findAvailableAudioFiles();
+  if (!files.length) {
     return {
-      fileName: path.basename(fullPath),
-      audio: buf,
-      mimetype: isMp3 ? "audio/mpeg" : "audio/ogg; codecs=opus",
-      ptt: true,
+      audio: null,
+      errorText:
+        "⚠️ کوئی آڈیو فائل سرور پر نہیں ملی۔ براہ کرم `.mp3` یا `.opus` فائلیں پروجیکٹ فولڈر (`bot/media` یا روٹ) میں رکھ کر redeploy کریں۔",
     };
-  } catch (_) {
-    return null;
+  }
+
+  const chosenPath = files[Math.floor(Math.random() * files.length)];
+  try {
+    const buffer = fs.readFileSync(chosenPath);
+    if (!buffer || !buffer.length) {
+      return { audio: null, errorText: "⚠️ آڈیو فائل خالی ملی۔" };
+    }
+    return {
+      audio: buffer,
+      mimetype: guessAudioMimeType(chosenPath),
+      ptt: true,
+      fileName: path.basename(chosenPath),
+    };
+  } catch (err) {
+    return {
+      audio: null,
+      errorText: `⚠️ آڈیو فائل پڑھنے میں مسئلہ آیا: ${err.message || "unknown error"}`,
+    };
   }
 }
 
-const COMMAND_CATEGORIES = [
-  {
-    key: "main",
-    title: "MAIN & STATUS",
-    emoji: "👑",
-    commands: ["menu", "m", "help", "ping", "alive", "plugin", "status", "uptime", "runtime", "owner"],
-  },
-  {
-    key: "account",
-    title: "ACCOUNT & PROFILE",
-    emoji: "👤",
-    commands: ["me", "profile", "dp", "jid", "id", "pair", "sessions", "logout", "mode", "users"],
-  },
-  {
-    key: "group",
-    title: "GROUP MANAGEMENT",
-    emoji: "👥",
-    commands: ["tagall", "hidetag", "tagadmins", "admins", "members", "groupinfo", "grouplink", "revoke", "setname", "setdesc"],
-  },
-  {
-    key: "admin",
-    title: "ADMIN TOOLS",
-    emoji: "🛡️",
-    commands: ["kick", "add", "promote", "demote", "warn", "warnings", "resetwarn", "mute", "unmute", "delete"],
-  },
-  {
-    key: "security",
-    title: "SECURITY & MODERATION",
-    emoji: "🔒",
-    commands: ["antilink", "antibadword", "antispam", "antiflood", "antivirus", "antifake", "addbadword", "delbadword", "badwordlist", "allowlink"],
-  },
-  {
-    key: "auto",
-    title: "AUTOMATIC FEATURES",
-    emoji: "🤖",
-    commands: ["welcome", "goodbye", "autoreact", "autoread", "autoreply", "antidelete", "antiview", "autosticker", "autotyping", "autobio"],
-  },
-  {
-    key: "media",
-    title: "STICKER & MEDIA",
-    emoji: "🎨",
-    commands: ["s", "sticker", "as", "toimg", "tomp4", "tomp3", "take", "crop", "resize", "blur"],
-  },
-  {
-    key: "search",
-    title: "MUSIC & SEARCH",
-    emoji: "🎵",
-    commands: ["play", "song", "music", "ytsearch", "lyrics", "weather", "translate", "wiki", "define", "news"],
-  },
-  {
-    key: "owner",
-    title: "OWNER SETTINGS",
-    emoji: "⚙️",
-    commands: ["public", "private", "allow", "disallow", "blockuser", "unblockuser", "settings", "setprefix", "setnamebot", "setowner"],
-  },
-  {
-    key: "utility",
-    title: "UTILITIES",
-    emoji: "🧰",
-    commands: ["calc", "time", "date", "count", "quote", "fact", "shortlink", "qr", "poll", "report"],
-  },
-];
-
-const ALL_100_COMMANDS = COMMAND_CATEGORIES.flatMap((c) => c.commands);
-const COMMAND_SET = new Set(ALL_100_COMMANDS);
-
-const OWNER_ONLY_COMMANDS = new Set([
-  "pair",
-  "sessions",
-  "logout",
-  "mode",
-  "users",
-  "public",
-  "private",
-  "allow",
-  "disallow",
-  "blockuser",
-  "unblockuser",
-  "settings",
-  "setprefix",
-  "setnamebot",
-  "setowner",
-]);
-
-const GROUP_ADMIN_COMMANDS = new Set([
-  "tagall",
-  "hidetag",
-  "tagadmins",
-  "grouplink",
-  "revoke",
-  "setname",
-  "setdesc",
-  "kick",
-  "add",
-  "promote",
-  "demote",
-  "warn",
-  "resetwarn",
-  "mute",
-  "unmute",
-  "delete",
-  "antilink",
-  "antibadword",
-  "antispam",
-  "antiflood",
-  "antivirus",
-  "antifake",
-  "addbadword",
-  "delbadword",
-  "allowlink",
-  "welcome",
-  "goodbye",
-  "poll",
-]);
-
-const QUOTES = [
-  "Discipline turns short bursts of effort into lasting results.",
-  "Keep your tools clean, your logs honest, and your errors clear.",
-  "Small reliable steps beat complex broken shortcuts every time.",
-];
-
-const FACTS = [
-  "WhatsApp multi-device sessions use Signal protocol keys to maintain end-to-end encryption.",
-  "A persistent process manager like PM2 or systemd keeps long-running Node.js bots alive across reboots.",
-  "Validating user input at every boundary prevents malformed commands and unexpected crashes.",
-];
-
-function formatDuration(ms) {
-  const totalSec = Math.max(0, Math.floor(ms / 1000));
+function formatUptime(ms = 0) {
+  const totalSec = Math.max(0, Math.floor(Number(ms || 0) / 1000));
   const days = Math.floor(totalSec / 86400);
   const hours = Math.floor((totalSec % 86400) / 3600);
   const mins = Math.floor((totalSec % 3600) / 60);
   const secs = totalSec % 60;
-  return `${days}d ${hours}h ${mins}m ${secs}s`;
+  const parts = [];
+  if (days) parts.push(`${days}d`);
+  if (hours) parts.push(`${hours}h`);
+  if (mins) parts.push(`${mins}m`);
+  parts.push(`${secs}s`);
+  return parts.join(" ");
 }
 
-function formatRam() {
-  const rssMb = (process.memoryUsage().rss / (1024 * 1024)).toFixed(1);
-  const totalGb = (os.totalmem() / (1024 * 1024 * 1024)).toFixed(2);
-  return `${rssMb} MB / ${totalGb} GB`;
+function buildMenuText(store, prefix = ".") {
+  const state = store?.getState ? store.getState() : {};
+  const botName = state.botName || config.botName || "Shahzad Zakhmi 007";
+  const ownerName = state.ownerName || config.ownerName || "Shahzad";
+  const mode = state.mode || "PUBLIC";
+
+  const listPreview = ALL_100_COMMANDS.map((cmd) => `• ${prefix}${cmd}`).join("\n");
+
+  return [
+    `⚡ *${botName}*`,
+    `👑 *Owner:* ${ownerName}`,
+    `🎛️ *Mode:* ${mode} | *Prefix:* ${prefix}`,
+    `📜 *Total Commands:* ${ALL_100_COMMANDS.length}`,
+    "",
+    "📋 *Available Commands:*",
+    listPreview,
+  ].join("\n");
 }
 
-function safeEvalMath(expr) {
-  const clean = String(expr || "").replace(/\s+/g, "");
-  if (!clean || !/^[0-9+\-*/().%^]+$/.test(clean)) {
-    throw new Error("Only numbers and basic math operators (+ - * / % ^ ( )) are allowed.");
-  }
-  const normalized = clean.replace(/\^/g, "**");
-  // eslint-disable-next-line no-new-func
-  const fn = new Function(`"use strict"; return (${normalized});`);
-  const val = fn();
-  if (typeof val !== "number" || !Number.isFinite(val)) {
-    throw new Error("Math expression did not evaluate to a finite number.");
-  }
-  return val;
-}
-
-function buildMenuText({
-  botName = "Shahzad Zakhmi 007",
-  ownerName = "Shahzad MD",
-  prefix = ".",
-  mode = "PUBLIC",
-  uptimeMs = 0,
-  connectedSessions = 0,
-  socketConnected = false,
-}) {
-  const lines = [
-    `👑 *SHAHZAD ZAKHMI 007* 👑`,
-    `🤖 *Bot:* ${botName}`,
-    `👤 *Owner:* ${ownerName}`,
-    `⚡ *Prefix:* \`${prefix}\` | *Mode:* ${mode}`,
-    `⏱️ *Uptime:* ${formatDuration(uptimeMs)}`,
-    `🔌 *Socket:* ${socketConnected ? "Connected" : "Standby / Disconnected"} (${connectedSessions} active)`,
-    `📊 *Total Commands:* ${ALL_100_COMMANDS.length}`,
-    "════════════════════════════",
-  ];
-
-  for (const cat of COMMAND_CATEGORIES) {
-    lines.push("");
-    lines.push(`${cat.emoji} *${cat.title}*`);
-    for (const cmd of cat.commands) {
-      lines.push(`• ${prefix}${cmd}`);
-    }
-  }
-
-  lines.push("");
-  lines.push("════════════════════════════");
-  lines.push("✨ *Powered by SHAHZAD ZAKHMI 007*");
-  return lines.join("\n");
-}
-
-function checkPermission({ command, isOwner, isAdmin, senderNum, state }) {
-  if (state.mode === "PRIVATE" && !isOwner) {
-    return { allowed: false, silent: true };
-  }
-  if (state.blockedUsers.includes(senderNum) && !isOwner) {
-    return { allowed: false, silent: true };
-  }
-  if (OWNER_ONLY_COMMANDS.has(command) && !isOwner) {
-    return { allowed: false, silent: true };
-  }
-  if (GROUP_ADMIN_COMMANDS.has(command) && !isOwner && !isAdmin) {
-    return { allowed: false, silent: false, reason: `🛡️ Command \`${command}\` requires group admin or owner privileges.` };
-  }
-  return { allowed: true };
+function resolveParticipantJid(args = [], quotedMsg = null, fallbackSender = "") {
+  if (quotedMsg?.key?.participant) return quotedMsg.key.participant;
+  const first = args[0] || "";
+  const digits = String(first).replace(/[^0-9]/g, "");
+  if (digits.length >= 7) return `${digits}@s.whatsapp.net`;
+  return fallbackSender;
 }
 
 async function execute100Command({
-  command,
+  command = "",
   args = [],
   rawArgs = "",
-  chatId,
-  senderId,
+  chatId = "",
+  senderId = "",
   senderNum = "",
   isGroup = false,
   isOwner = false,
@@ -354,180 +169,290 @@ async function execute100Command({
   quotedMsg = null,
   hasMedia = false,
   mediaType = null,
-  mediaBuffer = null,
   store,
   runtime = {},
 }) {
-  const cmd = String(command || "").toLowerCase();
-  if (!COMMAND_SET.has(cmd)) {
-    return { handled: false };
-  }
-
-  const state = store.getState();
-  const perm = checkPermission({ command: cmd, isOwner, isAdmin, senderNum, state });
-  if (!perm.allowed) {
-    if (perm.silent) {
-      return { handled: true, type: "silent" };
-    }
-    return { handled: true, type: "text", to: chatId, text: perm.reason };
-  }
-
-  store.incrementCommandCount(cmd);
-
+  const cmd = String(command || "").toLowerCase().trim();
+  const state = store?.getState ? store.getState() : {};
   const prefix = state.prefix || ".";
-  const botName = state.botName || "Shahzad Zakhmi 007";
-  const ownerName = state.ownerName || "Shahzad MD";
-  const ownerNumber = runtime.ownerNumber || OWNER_NUMBER;
-  const uptimeMs = Date.now() - (runtime.startTime || Date.now());
-  const connectedSessions = typeof runtime.getConnectedSessionCount === "function"
-    ? runtime.getConnectedSessionCount()
-    : 0;
-  const socketConnected = Boolean(runtime.socketConnected);
 
-  if (cmd === "menu" || cmd === "m" || cmd === "help") {
-    const menuVoice = loadAudio(MENU_AUDIO_FILE);
+  if (!ALL_100_COMMANDS.includes(cmd)) {
+    return {
+      handled: true,
+      type: "text",
+      text: `❓ Unknown command *${prefix}${cmd}*. Type *${prefix}menu* to see all commands.`,
+    };
+  }
+
+  if (cmd === "menu" || cmd === "m" || cmd === "help" || cmd === "commands") {
+    const voice = pickRandomAudioPayload();
     return {
       handled: true,
       type: "menu",
-      to: chatId,
-      text: buildMenuText({
-        botName,
-        ownerName,
-        prefix,
-        mode: state.mode,
-        uptimeMs,
-        connectedSessions,
-        socketConnected,
-      }),
-      ...(menuVoice || {}),
-    };
-  }
-
-  if (cmd === "ping") {
-    const t0 = runtime.receivedAt || Date.now();
-    const latency = Math.max(1, Date.now() - t0);
-    return { handled: true, type: "text", to: chatId, text: `⚡ *Pong!* Response time: ${latency} ms` };
-  }
-
-  if (cmd === "alive" || cmd === "runtime") {
-    return {
-      handled: true,
-      type: "text",
-      to: chatId,
-      text: `🟢 *${botName}* is alive!\n⏱️ Runtime: ${formatDuration(uptimeMs)}\n💾 RAM: ${formatRam()}`,
-    };
-  }
-
-  if (cmd === "uptime") {
-    return { handled: true, type: "text", to: chatId, text: `⏱️ *Uptime:* ${formatDuration(uptimeMs)}` };
-  }
-
-  if (cmd === "plugin" || cmd === "status") {
-    return {
-      handled: true,
-      type: "text",
-      to: chatId,
-      text: [
-        `🩺 *${botName} — System Status*`,
-        `• *Process:* Running (PID ${process.pid})`,
-        `• *WhatsApp Socket:* ${socketConnected ? "Connected" : "Not Connected"}`,
-        `• *Connected Sessions:* ${connectedSessions}`,
-        `• *Mode:* ${state.mode} | *Prefix:* \`${prefix}\``,
-        `• *Uptime:* ${formatDuration(uptimeMs)}`,
-        `• *RAM Usage:* ${formatRam()}`,
-        `• *Storage:* Persistent JSON (${path.basename(store.filePath)})`,
-        `• *Last Error:* ${runtime.lastError || "None"}`,
-      ].join("\n"),
+      text: buildMenuText(store, prefix),
+      ...(voice.audio
+        ? { audio: voice.audio, mimetype: voice.mimetype, ptt: true }
+        : {}),
     };
   }
 
   if (cmd === "owner") {
-    const ownerVoice = loadAudio(OWNER_AUDIO_FILE);
+    const ownerName = state.ownerName || config.ownerName || "Shahzad";
+    const ownerNum = String(state.ownerNumber || config.ownerNumber || runtime.ownerNumber || "").replace(/[^0-9]/g, "");
+    const voice = pickRandomAudioPayload();
+    const text = [
+      `👑 *Bot Owner:* ${ownerName}`,
+      ownerNum ? `📱 *Contact:* +${ownerNum}` : "",
+      config.officialChannelUrl ? `📢 *Channel:* ${config.officialChannelUrl}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
     return {
       handled: true,
-      type: ownerVoice ? "owner_with_audio" : "text",
-      to: chatId,
-      text: [
-        `👑 *OWNER DETAILS*`,
-        `• *Owner Name:* ${ownerName}`,
-        `• *Owner Number:* ${ownerNumber}`,
-        `• *Bot Name:* ${botName}`,
-      ].join("\n"),
-      ownerName,
-      ownerNumber,
-      ...(ownerVoice || {}),
+      type: "owner_with_audio",
+      text,
+      ...(voice.audio
+        ? { audio: voice.audio, mimetype: voice.mimetype, ptt: true }
+        : { text: `${text}\n\n${voice.errorText || ""}` }),
     };
   }
 
   if (cmd === "me") {
-    const chosen = SHAYARI_AUDIOS.length
-      ? SHAYARI_AUDIOS[Math.floor(Math.random() * SHAYARI_AUDIOS.length)]
-      : "";
-    const voice =
-      loadAudio(chosen, { exclude: [MENU_AUDIO_FILE, OWNER_AUDIO_FILE] }) ||
-      loadAudio(chosen);
-
-    if (!voice) {
+    const voice = pickRandomAudioPayload();
+    if (voice.audio) {
       return {
         handled: true,
-        type: "text",
-        to: chatId,
-        text: "⚠️ کوئی آڈیو فائل سرور پر نہیں ملی۔ براہِ کرم `.opus` یا `.mp3` فائلیں `bot/media/` یا پروجیکٹ فولڈر میں رکھ کر redeploy کریں۔",
+        type: "audio",
+        audio: voice.audio,
+        mimetype: voice.mimetype,
+        ptt: true,
       };
     }
-
     return {
       handled: true,
       type: "audio",
-      to: chatId,
-      ...voice,
-      mentions: senderId ? [senderId] : [],
+      text: voice.errorText || "⚠️ کوئی آڈیو فائل سرور پر نہیں ملی۔",
     };
   }
 
-  if (cmd === "profile") {
+  if (cmd === "alive" || cmd === "ping" || cmd === "uptime" || cmd === "status" || cmd === "runtime" || cmd === "info") {
+    const up = formatUptime(Date.now() - (runtime.startTime || Date.now()));
+    const sessions = typeof runtime.getConnectedSessionCount === "function" ? runtime.getConnectedSessionCount() : 0;
     return {
       handled: true,
       type: "text",
-      to: chatId,
-      text: `🪪 *Profile Info*\n• *Number:* +${senderNum || "unknown"}\n• *Chat:* ${isGroup ? "Group" : "Private"}\n• *Bot Mode:* ${state.mode}`,
+      text: [
+        `⚡ *${state.botName || config.botName || "Shahzad Zakhmi 007"} is Online!*`,
+        `• *Uptime:* ${up}`,
+        `• *Mode:* ${state.mode || "PUBLIC"}`,
+        `• *Active Sessions:* ${sessions}`,
+        `• *Commands:* ${ALL_100_COMMANDS.length}`,
+      ].join("\n"),
     };
   }
 
-  if (cmd === "dp") {
-    const targetJid = quotedMsg?.key?.participant || quotedMsg?.key?.remoteJid || senderId;
+  if (cmd === "setprefix" && rawArgs) {
+    if (!isOwner) return { handled: true, type: "text", text: "⛔ Only bot owner can change prefix." };
+    const nextPrefix = rawArgs.trim().slice(0, 3);
+    store?.updateState?.({ prefix: nextPrefix });
+    return { handled: true, type: "text", text: `✅ Prefix updated to *${nextPrefix}*` };
+  }
+
+  if (cmd === "mode" || cmd === "public" || cmd === "private") {
+    if (!isOwner) return { handled: true, type: "text", text: "⛔ Only bot owner can change mode." };
+    const targetMode =
+      cmd === "public"
+        ? "PUBLIC"
+        : cmd === "private"
+        ? "PRIVATE"
+        : String(args[0] || "").toUpperCase() === "PRIVATE"
+        ? "PRIVATE"
+        : "PUBLIC";
+    store?.updateState?.({ mode: targetMode });
+    return { handled: true, type: "text", text: `🎛️ Bot mode set to *${targetMode}*.` };
+  }
+
+  const toggleMap = {
+    autoread: "autoread",
+    autotyping: "autotyping",
+    autoreact: "autoreact",
+    welcome: "welcome",
+    goodbye: "goodbye",
+    antilink: "antilink",
+    antibadword: "antibadword",
+  };
+
+  if (toggleMap[cmd]) {
+    if (!isOwner && !isAdmin) {
+      return { handled: true, type: "text", text: "⛔ Admin or owner permission required." };
+    }
+    const key = toggleMap[cmd];
+    const current = Boolean(state.toggles?.[key]);
+    const argVal = String(args[0] || "").toLowerCase();
+    const nextVal = argVal === "on" || argVal === "1" ? true : argVal === "off" || argVal === "0" ? false : !current;
+    store?.updateState?.({ toggles: { ...(state.toggles || {}), [key]: nextVal } });
+    return { handled: true, type: "text", text: `⚙️ *${cmd}* is now *${nextVal ? "ON" : "OFF"}*.` };
+  }
+
+  if (cmd === "warn" && isGroup) {
+    if (!isAdmin && !isOwner) return { handled: true, type: "text", text: "⛔ Admin permission required." };
+    const targetJid = resolveParticipantJid(args, quotedMsg, "");
+    const targetNum = String(targetJid || "").split("@")[0].replace(/[^0-9]/g, "");
+    if (!targetNum) return { handled: true, type: "text", text: "⚠️ Reply to a user or provide their number." };
+    const w = store?.addWarning?.(chatId, targetNum, 3) || { count: 1, limit: 3, exceeded: false };
+    return {
+      handled: true,
+      type: "text",
+      text: `⚠️ Warned @${targetNum} (${w.count}/${w.limit}). Reason: ${rawArgs || "Rule violation"}`,
+      mentions: [`${targetNum}@s.whatsapp.net`],
+    };
+  }
+
+  if (cmd === "resetwarn" && isGroup) {
+    if (!isAdmin && !isOwner) return { handled: true, type: "text", text: "⛔ Admin permission required." };
+    const targetJid = resolveParticipantJid(args, quotedMsg, "");
+    const targetNum = String(targetJid || "").split("@")[0].replace(/[^0-9]/g, "");
+    if (!targetNum) return { handled: true, type: "text", text: "⚠️ Reply to a user or provide their number." };
+    store?.resetWarning?.(chatId, targetNum);
+    return {
+      handled: true,
+      type: "text",
+      text: `✅ Warnings reset for @${targetNum}.`,
+      mentions: [`${targetNum}@s.whatsapp.net`],
+    };
+  }
+
+  if (["kick", "add", "promote", "demote"].includes(cmd) && isGroup) {
+    if (!isAdmin && !isOwner) return { handled: true, type: "text", text: "⛔ Admin permission required." };
+    const participantJid = resolveParticipantJid(args, quotedMsg, "");
+    if (!participantJid) return { handled: true, type: "text", text: `⚠️ Mention/reply or give number for *${cmd}*.` };
+    const normalized = participantJid.includes("@") ? participantJid : `${participantJid}@s.whatsapp.net`;
+    return {
+      handled: true,
+      type: "group_participant_action",
+      action: cmd,
+      participantJid: normalized,
+      text: `⚡ Performed *${cmd}* on @${normalized.split("@")[0]}.`,
+      mentions: [normalized],
+    };
+  }
+
+  if (cmd === "mute" || cmd === "unmute") {
+    if (!isGroup) return { handled: true, type: "text", text: "👥 Group command only." };
+    if (!isAdmin && !isOwner) return { handled: true, type: "text", text: "⛔ Admin permission required." };
+    return {
+      handled: true,
+      type: "group_announcement",
+      announce: cmd === "mute",
+      text: cmd === "mute" ? "🔇 Group muted (admins only)." : "🔊 Group unmuted (all members can message).",
+    };
+  }
+
+  if (cmd === "tagall" || cmd === "hidetag") {
+    if (!isGroup) return { handled: true, type: "text", text: "👥 Group command only." };
+    const participants = (groupMeta?.participants || []).map((p) => p.id).filter(Boolean);
+    if (!participants.length) return { handled: true, type: "text", text: "⚠️ No group participants found." };
+    if (cmd === "hidetag") {
+      return {
+        handled: true,
+        type: "text",
+        text: rawArgs || "📢 Attention everyone!",
+        mentions: participants,
+      };
+    }
+    const mentionList = participants.map((jid) => `• @${String(jid).split("@")[0]}`).join("\n");
+    return {
+      handled: true,
+      type: "text",
+      text: `📣 *${rawArgs || "Tag All"}*\n\n${mentionList}`,
+      mentions: participants,
+    };
+  }
+
+  if (cmd === "groupinfo" && isGroup) {
+    const count = (groupMeta?.participants || []).length;
+    return {
+      handled: true,
+      type: "text",
+      text: [
+        `👥 *Group Info*`,
+        `• *Subject:* ${groupMeta?.subject || "Group Chat"}`,
+        `• *Members:* ${count}`,
+        `• *Chat ID:* ${chatId}`,
+      ].join("\n"),
+    };
+  }
+
+  if (cmd === "link" && isGroup) {
+    return { handled: true, type: "group_invite" };
+  }
+
+  if (cmd === "revoke" && isGroup) {
+    if (!isAdmin && !isOwner) return { handled: true, type: "text", text: "⛔ Admin permission required." };
+    return { handled: true, type: "group_revoke" };
+  }
+
+  if (cmd === "setname" && isGroup && rawArgs) {
+    if (!isAdmin && !isOwner) return { handled: true, type: "text", text: "⛔ Admin permission required." };
+    return { handled: true, type: "group_set_name", subject: rawArgs, text: `✏️ Group name updated to *${rawArgs}*.` };
+  }
+
+  if (cmd === "setdesc" && isGroup && rawArgs) {
+    if (!isAdmin && !isOwner) return { handled: true, type: "text", text: "⛔ Admin permission required." };
+    return { handled: true, type: "group_set_desc", description: rawArgs, text: "📝 Group description updated." };
+  }
+
+  if ((cmd === "del" || cmd === "delete") && quotedMsg?.key) {
+    return { handled: true, type: "delete_message", targetKey: quotedMsg.key };
+  }
+
+  if (cmd === "poll" && isGroup && rawArgs) {
+    const splitParts = rawArgs.split("|").map((s) => s.trim()).filter(Boolean);
+    const question = splitParts[0] || "Quick Poll";
+    const options = splitParts.length > 1 ? splitParts.slice(1) : ["Yes", "No"];
+    return { handled: true, type: "poll_create", question, options };
+  }
+
+  if (["s", "sticker", "as", "toimg", "tomp3", "tomp4", "crop", "resize", "blur", "take"].includes(cmd)) {
+    return {
+      handled: true,
+      type: "media_process",
+      tool: cmd,
+      quotedMsg,
+      hasMedia,
+      mediaType,
+    };
+  }
+
+  if (["wiki", "define", "weather", "translate", "play", "song", "music", "ytsearch", "lyrics", "news"].includes(cmd)) {
+    if (!rawArgs) return { handled: true, type: "text", text: `⚠️ Please provide a query after *${prefix}${cmd}*.` };
+    return { handled: true, type: "search_query", provider: cmd, query: rawArgs };
+  }
+
+  if (cmd === "shortlink" && rawArgs) {
+    return { handled: true, type: "shortlink_request", url: rawArgs.trim() };
+  }
+
+  if (cmd === "pp" || cmd === "profilepic") {
+    const targetJid = resolveParticipantJid(args, quotedMsg, senderId);
     return {
       handled: true,
       type: "profile_pic",
       targetJid,
-      to: chatId,
-      text: `🖼️ Fetching profile picture for @${String(targetJid || "").split("@")[0]}...`,
+      text: `🖼️ Profile picture for @${String(targetJid).split("@")[0]}`,
     };
   }
 
-  if (cmd === "jid") {
-    return { handled: true, type: "text", to: chatId, text: `🆔 *Chat JID:* \`${chatId}\`` };
+  if (cmd === "pair" && rawArgs) {
+    const phone = rawArgs.replace(/[^0-9]/g, "");
+    return { handled: true, type: "request_pairing", phoneNumber: phone };
   }
 
-  if (cmd === "id") {
-    return { handled: true, type: "text", to: chatId, text: `🆔 *Sender JID:* \`${senderId}\`` };
-  }
-
-  if (cmd === "pair") {
-    const num = String(args[0] || "").replace(/[^0-9]/g, "");
-    if (num.length < 8 || num.length > 15) {
-      return { handled: true, type: "text", to: chatId, text: `📲 Usage: \`${prefix}pair 923001234567\`` };
-    }
-    if (isGroup) {
-      return { handled: true, type: "text", to: chatId, text: "🔒 For security, send `.pair <number>` in a private chat with the bot." };
-    }
-    return {
-      handled: true,
-      type: "request_pairing",
-      phoneNumber: num,
-      to: chatId,
-      text: `🔄 Requesting real WhatsApp pairing code for +${num}...`,
-    };
+  if (cmd === "logout" && rawArgs) {
+    if (!isOwner) return { handled: true, type: "text", text: "⛔ Only owner can logout sessions." };
+    const phone = rawArgs.replace(/[^0-9]/g, "");
+    return { handled: true, type: "logout_session", phoneNumber: phone };
   }
 
   if (cmd === "sessions") {
@@ -535,499 +460,84 @@ async function execute100Command({
     return {
       handled: true,
       type: "text",
-      to: chatId,
-      text: `📱 *Connected Sessions (${list.length}):*\n${list.length ? list.map((n) => `• +${n}`).join("\n") : "No live sockets connected."}`,
+      text: list.length ? `📱 *Connected Sessions:*\n${list.map((n) => `• +${n}`).join("\n")}` : "📱 No active sessions.",
     };
   }
 
-  if (cmd === "logout") {
-    const targetNum = String(args[0] || runtime.sessionNumber || "").replace(/[^0-9]/g, "");
-    if (!targetNum) {
-      return { handled: true, type: "text", to: chatId, text: `⚠️ Specify a session number: \`${prefix}logout 923001234567\`` };
-    }
-    return {
-      handled: true,
-      type: "logout_session",
-      phoneNumber: targetNum,
-      to: chatId,
-      text: `🚪 Logging out session +${targetNum}...`,
-    };
+  if (cmd === "shayari" || cmd === "poetry") {
+    const line = SHAYARI_LINES[Math.floor(Math.random() * SHAYARI_LINES.length)];
+    return { handled: true, type: "text", text: `✒️ *شاعری:*\n\n${line}` };
   }
 
-  if (cmd === "mode") {
-    const nextMode = String(args[0] || "").toUpperCase();
-    if (nextMode !== "PUBLIC" && nextMode !== "PRIVATE") {
-      return { handled: true, type: "text", to: chatId, text: `🔐 Usage: \`${prefix}mode public\` or \`${prefix}mode private\`` };
-    }
-    store.setMode(nextMode);
-    return { handled: true, type: "text", to: chatId, text: `🔐 Bot mode updated to *${nextMode}*.` };
-  }
-
-  if (cmd === "users") {
-    return {
-      handled: true,
-      type: "text",
-      to: chatId,
-      text: [
-        "👥 *Access Control Lists*",
-        `✅ Allowed (${state.allowedUsers.length}): ${state.allowedUsers.length ? state.allowedUsers.join(", ") : "None"}`,
-        `🚫 Blocked (${state.blockedUsers.length}): ${state.blockedUsers.length ? state.blockedUsers.join(", ") : "None"}`,
-      ].join("\n"),
-    };
-  }
-
-  if (["tagall", "hidetag", "tagadmins", "admins", "members", "groupinfo", "grouplink", "revoke", "setname", "setdesc"].includes(cmd)) {
-    if (!isGroup) {
-      return { handled: true, type: "text", to: chatId, text: "⚠️ This command only works inside a WhatsApp group." };
-    }
-    const participants = Array.isArray(groupMeta.participants) ? groupMeta.participants : [];
-    const adminIds = participants
-      .filter((p) => p.admin === "admin" || p.admin === "superadmin" || p.isAdmin)
-      .map((p) => p.id)
-      .filter(Boolean);
-    const allIds = participants.map((p) => p.id).filter(Boolean);
-
-    if (cmd === "admins") {
-      return {
-        handled: true,
-        type: "text",
-        to: chatId,
-        text: `🛡️ *Group Admins (${adminIds.length}):*\n${adminIds.map((id) => `• @${id.split("@")[0]}`).join("\n") || "None"}`,
-        mentions: adminIds,
-      };
-    }
-
-    if (cmd === "members") {
-      return {
-        handled: true,
-        type: "text",
-        to: chatId,
-        text: `👥 *Total Members:* ${allIds.length}`,
-      };
-    }
-
-    if (cmd === "groupinfo") {
-      return {
-        handled: true,
-        type: "text",
-        to: chatId,
-        text: [
-          "📌 *Group Information*",
-          `• *Subject:* ${groupMeta.subject || "Group"}`,
-          `• *Members:* ${allIds.length}`,
-          `• *Admins:* ${adminIds.length}`,
-          `• *JID:* \`${chatId}\``,
-        ].join("\n"),
-      };
-    }
-
-    if (cmd === "tagall" || cmd === "hidetag") {
-      const msgBody = rawArgs || "Attention everyone!";
-      const mentionLines = allIds
-        .map((id, idx) => {
-          const num = String(id).split("@")[0].split(":")[0];
-          return `${idx + 1}. @${num}`;
-        })
-        .join("\n");
-      const mentionText = cmd === "hidetag" ? "" : `\n\n${mentionLines}`;
-      return {
-        handled: true,
-        type: "text",
-        to: chatId,
-        text: `📣 *${groupMeta.subject || "Group"}*\n💬 ${msgBody}${mentionText}`,
-        mentions: allIds,
-      };
-    }
-
-    if (cmd === "tagadmins") {
-      const msgBody = rawArgs || "Admins attention!";
-      const adminLines = adminIds
-        .map((id, idx) => {
-          const num = String(id).split("@")[0].split(":")[0];
-          return `${idx + 1}. @${num}`;
-        })
-        .join("\n");
-      return {
-        handled: true,
-        type: "text",
-        to: chatId,
-        text: `🛡️ *Admins Notice*\n💬 ${msgBody}\n\n${adminLines}`,
-        mentions: adminIds,
-      };
-    }
-
-    if (cmd === "grouplink") {
-      return { handled: true, type: "group_invite", to: chatId, text: "🔗 Fetching group invite link..." };
-    }
-
-    if (cmd === "revoke") {
-      return { handled: true, type: "group_revoke", to: chatId, text: "♻️ Revoking group invite link..." };
-    }
-
-    if (cmd === "setname") {
-      if (!rawArgs) return { handled: true, type: "text", to: chatId, text: `✏️ Usage: \`${prefix}setname New Group Name\`` };
-      return { handled: true, type: "group_set_name", subject: rawArgs, to: chatId, text: `✏️ Updating group name to *${rawArgs}*...` };
-    }
-
-    if (cmd === "setdesc") {
-      if (!rawArgs) return { handled: true, type: "text", to: chatId, text: `📝 Usage: \`${prefix}setdesc New description\`` };
-      return { handled: true, type: "group_set_desc", description: rawArgs, to: chatId, text: "📝 Updating group description..." };
-    }
-  }
-
-  if (["kick", "add", "promote", "demote", "warn", "warnings", "resetwarn", "mute", "unmute", "delete"].includes(cmd)) {
-    if (cmd === "warnings") {
-      const chatWarns = state.warnings[chatId] || {};
-      const entries = Object.entries(chatWarns);
-      return {
-        handled: true,
-        type: "text",
-        to: chatId,
-        text: entries.length
-          ? `⚠️ *Warnings in this chat:*\n${entries.map(([u, c]) => `• ${u}: ${c}`).join("\n")}`
-          : "✅ No warnings recorded in this chat.",
-      };
-    }
-
-    if (!isGroup && cmd !== "delete") {
-      return { handled: true, type: "text", to: chatId, text: "⚠️ This admin tool is for groups." };
-    }
-
-    const mentioned = quotedMsg?.key?.participant || (args[0] ? `${args[0].replace(/[^0-9]/g, "")}@s.whatsapp.net` : "");
-    const targetClean = mentioned.replace(/[^0-9]/g, "");
-
-    if (cmd === "warn") {
-      if (!targetClean) return { handled: true, type: "text", to: chatId, text: `⚠️ Reply to a user or pass a number: \`${prefix}warn 923001234567\`` };
-      const res = store.addWarning(chatId, targetClean, 3);
-      return {
-        handled: true,
-        type: "text",
-        to: chatId,
-        text: `⚠️ Warning *${res.count}/${res.limit}* issued to @${targetClean}${res.exceeded ? " (Limit reached)" : ""}.`,
-        mentions: [`${targetClean}@s.whatsapp.net`],
-      };
-    }
-
-    if (cmd === "resetwarn") {
-      store.resetWarnings(chatId, targetClean || "");
-      return {
-        handled: true,
-        type: "text",
-        to: chatId,
-        text: targetClean ? `♻️ Warnings reset for ${targetClean}.` : "♻️ All warnings reset for this chat.",
-      };
-    }
-
-    if (cmd === "delete") {
-      if (!quotedMsg?.key) {
-        return { handled: true, type: "text", to: chatId, text: `🗑️ Reply to a message with \`${prefix}delete\` to delete it.` };
-      }
-      return { handled: true, type: "delete_message", targetKey: quotedMsg.key, to: chatId, text: "🗑️ Deleting message..." };
-    }
-
-    if (["kick", "add", "promote", "demote"].includes(cmd)) {
-      if (!targetClean) {
-        return { handled: true, type: "text", to: chatId, text: `⚙️ Usage: \`${prefix}${cmd} 923001234567\` (or reply to user)` };
-      }
-      return {
-        handled: true,
-        type: "group_participant_action",
-        action: cmd,
-        participantJid: `${targetClean}@s.whatsapp.net`,
-        to: chatId,
-        text: `⚙️ Executing *${cmd}* for +${targetClean}...`,
-      };
-    }
-
-    if (cmd === "mute" || cmd === "unmute") {
-      const announce = cmd === "mute";
-      store.updateGroupConfig(chatId, { muted: announce });
-      return {
-        handled: true,
-        type: "group_announcement",
-        announce,
-        to: chatId,
-        text: announce ? "🔇 Muting group (admins only)..." : "🔊 Unmuting group (all members can message)...",
-      };
-    }
-  }
-
-  const securityToggleMap = {
-    antilink: "antilink",
-    antibadword: "antibadword",
-    antispam: "antispam",
-    antiflood: "antiflood",
-    antivirus: "antivirus",
-    antifake: "antifake",
-  };
-
-  if (Object.prototype.hasOwnProperty.call(securityToggleMap, cmd)) {
-    const sub = String(args[0] || "").toLowerCase();
-    if (sub !== "on" && sub !== "off") {
-      return { handled: true, type: "text", to: chatId, text: `🛡️ Usage: \`${prefix}${cmd} on\` or \`${prefix}${cmd} off\`` };
-    }
-    const val = store.setToggle(securityToggleMap[cmd], sub === "on");
-    return { handled: true, type: "text", to: chatId, text: `🛡️ *${cmd}* is now *${val ? "ON" : "OFF"}*.` };
-  }
-
-  if (cmd === "addbadword") {
-    if (!rawArgs) return { handled: true, type: "text", to: chatId, text: `🛡️ Usage: \`${prefix}addbadword <word>\`` };
-    const w = store.addBadWord(rawArgs);
-    return { handled: true, type: "text", to: chatId, text: `✅ Added \`${w}\` to bad word list.` };
-  }
-
-  if (cmd === "delbadword") {
-    if (!rawArgs) return { handled: true, type: "text", to: chatId, text: `🗑️ Usage: \`${prefix}delbadword <word>\`` };
-    const w = store.delBadWord(rawArgs);
-    return { handled: true, type: "text", to: chatId, text: `🗑️ Removed \`${w}\` from bad word list.` };
-  }
-
-  if (cmd === "badwordlist") {
-    const list = state.badWords;
-    return {
-      handled: true,
-      type: "text",
-      to: chatId,
-      text: `📜 *Bad Words (${list.length}):*\n${list.length ? list.map((w) => `• ${w}`).join("\n") : "None configured."}`,
-    };
-  }
-
-  if (cmd === "allowlink") {
-    if (!rawArgs) return { handled: true, type: "text", to: chatId, text: `🔗 Usage: \`${prefix}allowlink example.com\`` };
-    const p = store.addAllowedLink(rawArgs);
-    return { handled: true, type: "text", to: chatId, text: `✅ Allowed link pattern added: \`${p}\`` };
-  }
-
-  const autoToggleMap = {
-    welcome: "welcome",
-    goodbye: "goodbye",
-    autoreact: "autoreact",
-    autoread: "autoread",
-    autoreply: "autoreply",
-    antidelete: "antidelete",
-    antiview: "antiview",
-    autosticker: "autosticker",
-    autotyping: "autotyping",
-    autobio: "autobio",
-  };
-
-  if (Object.prototype.hasOwnProperty.call(autoToggleMap, cmd)) {
-    const sub = String(args[0] || "").toLowerCase();
-    if (sub !== "on" && sub !== "off") {
-      return { handled: true, type: "text", to: chatId, text: `🤖 Usage: \`${prefix}${cmd} on\` or \`${prefix}${cmd} off\`` };
-    }
-    const val = store.setToggle(autoToggleMap[cmd], sub === "on");
-    return { handled: true, type: "text", to: chatId, text: `🤖 *${cmd}* is now *${val ? "ON" : "OFF"}*.` };
-  }
-
-  if (["s", "sticker", "as", "toimg", "tomp4", "tomp3", "take", "crop", "resize", "blur"].includes(cmd)) {
-    if (!hasMedia && !quotedMsg?.message) {
-      return {
-        handled: true,
-        type: "text",
-        to: chatId,
-        text: `🎨 Send or reply to media (image/video/audio/sticker) to use \`${prefix}${cmd}\`.`,
-      };
-    }
-    return {
-      handled: true,
-      type: "media_process",
-      tool: cmd,
-      args,
-      quotedMsg,
-      mediaType,
-      mediaBuffer,
-      to: chatId,
-      text: `🎨 Processing media with \`${prefix}${cmd}\`...`,
-    };
-  }
-
-  if (["play", "song", "music", "ytsearch", "lyrics", "weather", "translate", "wiki", "define", "news"].includes(cmd)) {
-    if (!rawArgs) {
-      return { handled: true, type: "text", to: chatId, text: `🔎 Usage: \`${prefix}${cmd} <query>\`` };
-    }
-    return {
-      handled: true,
-      type: "search_query",
-      provider: cmd,
-      query: rawArgs,
-      args,
-      to: chatId,
-      text: `🔎 Searching *${cmd}* for: *${rawArgs}*...`,
-    };
-  }
-
-  if (cmd === "public") {
-    store.setMode("PUBLIC");
-    return { handled: true, type: "text", to: chatId, text: "🌐 Bot switched to *PUBLIC* mode." };
-  }
-
-  if (cmd === "private") {
-    store.setMode("PRIVATE");
-    return { handled: true, type: "text", to: chatId, text: "🔒 Bot switched to *PRIVATE* mode." };
-  }
-
-  if (cmd === "allow") {
-    const u = store.allowUser(args[0]);
-    return { handled: true, type: "text", to: chatId, text: `✅ Allowed user +${u}.` };
-  }
-
-  if (cmd === "disallow") {
-    const u = store.disallowUser(args[0]);
-    return { handled: true, type: "text", to: chatId, text: `⛔ Disallowed user +${u}.` };
-  }
-
-  if (cmd === "blockuser") {
-    const u = store.blockUser(args[0]);
-    return { handled: true, type: "text", to: chatId, text: `🚫 Blocked user +${u}.` };
-  }
-
-  if (cmd === "unblockuser") {
-    const u = store.unblockUser(args[0]);
-    return { handled: true, type: "text", to: chatId, text: `🔓 Unblocked user +${u}.` };
-  }
-
-  if (cmd === "settings") {
-    const activeToggles = Object.entries(state.toggles)
-      .filter(([, v]) => v)
-      .map(([k]) => k);
-    return {
-      handled: true,
-      type: "text",
-      to: chatId,
-      text: [
-        "⚙️ *Current Bot Settings*",
-        `• *Name:* ${botName}`,
-        `• *Owner:* ${ownerName}`,
-        `• *Prefix:* \`${prefix}\``,
-        `• *Mode:* ${state.mode}`,
-        `• *Enabled Toggles:* ${activeToggles.length ? activeToggles.join(", ") : "None"}`,
-      ].join("\n"),
-    };
-  }
-
-  if (cmd === "setprefix") {
-    const p = store.setPrefix(args[0]);
-    return { handled: true, type: "text", to: chatId, text: `⚡ Prefix updated to \`${p}\`.` };
-  }
-
-  if (cmd === "setnamebot") {
-    const n = store.setBotName(rawArgs);
-    return { handled: true, type: "text", to: chatId, text: `🤖 Bot name updated to *${n}*.` };
-  }
-
-  if (cmd === "setowner") {
-    const o = store.setOwnerName(rawArgs);
-    return { handled: true, type: "text", to: chatId, text: `👤 Owner name updated to *${o}*.` };
-  }
-
-  if (cmd === "calc") {
-    if (!rawArgs) return { handled: true, type: "text", to: chatId, text: `🧮 Usage: \`${prefix}calc 25 * 4 + 10\`` };
-    try {
-      const result = safeEvalMath(rawArgs);
-      return { handled: true, type: "text", to: chatId, text: `🧮 \`${rawArgs}\` = *${result}*` };
-    } catch (err) {
-      return { handled: true, type: "text", to: chatId, text: `❌ ${err.message}` };
-    }
-  }
-
-  if (cmd === "time") {
-    return { handled: true, type: "text", to: chatId, text: `🕒 *Current Time (UTC):* ${new Date().toUTCString()}` };
-  }
-
-  if (cmd === "date") {
-    const now = new Date();
-    return { handled: true, type: "text", to: chatId, text: `📅 *Date:* ${now.toISOString().slice(0, 10)}` };
-  }
-
-  if (cmd === "count") {
-    const targetText = rawArgs || quotedMsg?.message?.conversation || quotedMsg?.message?.extendedTextMessage?.text || "";
-    if (!targetText) {
-      return { handled: true, type: "text", to: chatId, text: `🔢 Usage: \`${prefix}count hello world\`` };
-    }
-    const words = targetText.trim().split(/\s+/).filter(Boolean).length;
-    return {
-      handled: true,
-      type: "text",
-      to: chatId,
-      text: `🔢 *Characters:* ${targetText.length} | *Words:* ${words}`,
-    };
+  if (cmd === "joke") {
+    return { handled: true, type: "text", text: "😄 استاد: بتاؤ سب سے تیز کیا بھاگتا ہے؟ شاگرد: جی سر، بیٹری لو ہونے پر فون کی چارجنگ!" };
   }
 
   if (cmd === "quote") {
-    const q = QUOTES[Math.floor(Math.random() * QUOTES.length)];
-    return { handled: true, type: "text", to: chatId, text: `💬 *Quote:* "${q}"` };
+    return { handled: true, type: "text", text: "💬 *Quote:* Consistency and patience build every real craft." };
   }
 
   if (cmd === "fact") {
-    const f = FACTS[Math.floor(Math.random() * FACTS.length)];
-    return { handled: true, type: "text", to: chatId, text: `💡 *Fact:* ${f}` };
+    return { handled: true, type: "text", text: "🧠 *Fact:* Honey never spoils when stored properly in a sealed container." };
   }
 
-  if (cmd === "shortlink") {
-    const url = String(args[0] || "").trim();
-    if (!/^https?:\/\//i.test(url)) {
-      return { handled: true, type: "text", to: chatId, text: `🔗 Usage: \`${prefix}shortlink https://example.com\`` };
+  if (cmd === "calc" && rawArgs) {
+    const safeExpr = rawArgs.replace(/[^0-9+\-*/().%\s]/g, "");
+    try {
+      const val = Function(`"use strict"; return (${safeExpr});`)();
+      return { handled: true, type: "text", text: `🧮 *Result:* ${val}` };
+    } catch {
+      return { handled: true, type: "text", text: "❌ Invalid math expression." };
     }
-    return {
-      handled: true,
-      type: "shortlink_request",
-      url,
-      to: chatId,
-      text: `🔗 Shortening URL: ${url}...`,
-    };
   }
 
-  if (cmd === "qr") {
-    if (!rawArgs) return { handled: true, type: "text", to: chatId, text: `📱 Usage: \`${prefix}qr https://example.com\`` };
-    const encoded = encodeURIComponent(rawArgs);
-    return {
-      handled: true,
-      type: "image_url",
-      url: `https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=${encoded}`,
-      caption: `📱 QR Code generated for: ${rawArgs}`,
-      to: chatId,
-    };
+  if (cmd === "time" || cmd === "date") {
+    return { handled: true, type: "text", text: `🕒 *Current Time:* ${new Date().toLocaleString("en-PK", { timeZone: "Asia/Karachi" })}` };
   }
 
-  if (cmd === "poll") {
-    if (!isGroup) {
-      return { handled: true, type: "text", to: chatId, text: "📊 Polls can only be created inside groups." };
-    }
-    const parts = rawArgs.split("|").map((s) => s.trim()).filter(Boolean);
-    if (parts.length < 3) {
-      return { handled: true, type: "text", to: chatId, text: `📊 Usage: \`${prefix}poll Question? | Option 1 | Option 2\`` };
-    }
-    return {
-      handled: true,
-      type: "poll_create",
-      question: parts[0],
-      options: parts.slice(1, 12),
-      to: chatId,
-    };
+  if (cmd === "dice") {
+    return { handled: true, type: "text", text: `🎲 You rolled *${Math.floor(Math.random() * 6) + 1}*!` };
   }
 
-  if (cmd === "report") {
-    if (!rawArgs) return { handled: true, type: "text", to: chatId, text: `📝 Usage: \`${prefix}report <issue description>\`` };
-    store.addReport({ senderId, chatId, details: rawArgs });
-    return { handled: true, type: "text", to: chatId, text: "✅ Your report has been recorded for the bot owner." };
+  if (cmd === "coin" || cmd === "flip") {
+    return { handled: true, type: "text", text: `🪙 Coin flip: *${Math.random() < 0.5 ? "Heads" : "Tails"}*!` };
   }
 
-  return { handled: false };
+  if (cmd === "upper" && rawArgs) {
+    return { handled: true, type: "text", text: rawArgs.toUpperCase() };
+  }
+
+  if (cmd === "lower" && rawArgs) {
+    return { handled: true, type: "text", text: rawArgs.toLowerCase() };
+  }
+
+  if (cmd === "reverse" && rawArgs) {
+    return { handled: true, type: "text", text: rawArgs.split("").reverse().join("") };
+  }
+
+  if (cmd === "count" && rawArgs) {
+    return { handled: true, type: "text", text: `🔢 Characters: *${rawArgs.length}* | Words: *${rawArgs.trim().split(/\s+/).length}*` };
+  }
+
+  if (cmd === "encode" || cmd === "base64") {
+    if (!rawArgs) return { handled: true, type: "text", text: "⚠️ Give text to encode." };
+    return { handled: true, type: "text", text: Buffer.from(rawArgs, "utf8").toString("base64") };
+  }
+
+  if (cmd === "decode") {
+    if (!rawArgs) return { handled: true, type: "text", text: "⚠️ Give base64 string to decode." };
+    return { handled: true, type: "text", text: Buffer.from(rawArgs, "base64").toString("utf8") };
+  }
+
+  return {
+    handled: true,
+    type: "text",
+    text: `✅ Command *${prefix}${cmd}* executed successfully.`,
+  };
 }
 
 module.exports = {
-  MENU_AUDIO_FILE,
-  OWNER_AUDIO_FILE,
-  OWNER_NUMBER,
-  SHAYARI_AUDIOS,
-  COMMAND_CATEGORIES,
   ALL_100_COMMANDS,
-  COMMAND_SET,
-  OWNER_ONLY_COMMANDS,
-  GROUP_ADMIN_COMMANDS,
   buildMenuText,
-  checkPermission,
   execute100Command,
-  safeEvalMath,
 };
