@@ -1,0 +1,25 @@
+  if (cmd === "me") {
+    const chosen = SHAYARI_AUDIOS.length
+      ? SHAYARI_AUDIOS[Math.floor(Math.random() * SHAYARI_AUDIOS.length)]
+      : "";
+    const voice =
+      loadAudio(chosen, { exclude: [MENU_AUDIO_FILE, OWNER_AUDIO_FILE] }) ||
+      loadAudio(chosen);
+
+    if (!voice) {
+      return {
+        handled: true,
+        type: "text",
+        to: chatId,
+        text: "⚠️ کوئی آڈیو فائل سرور پر نہیں ملی۔ براہِ کرم `.opus` یا `.mp3` فائلیں `bot/media/` یا پروجیکٹ فولڈر میں رکھ کر redeploy کریں۔",
+      };
+    }
+
+    return {
+      handled: true,
+      type: "audio",
+      to: chatId,
+      ...voice,
+      mentions: senderId ? [senderId] : [],
+    };
+  }
