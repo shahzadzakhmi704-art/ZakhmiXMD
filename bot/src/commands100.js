@@ -2,12 +2,9 @@ const os = require("os");
 const fs = require("fs");
 const path = require("path");
 
-// روٹ فولڈر میں اپلوڈ کی گئی مینو اور اونر کی آڈیو فائلیں:
 const MENU_AUDIO_FILE = "AUD-20261212-WA0052.mp3";
 const OWNER_AUDIO_FILE = "AUD-20261212-WA0051.mp3";
-
-// اونر کا نمبر:
-const OWNER_NUMBER = "+92 325 6326517";
+const OWNER_NUMBER = "+92 329 8538273";
 
 const SHAYARI_AUDIOS = [
   "AUD-20261212-WA0031.opus",
@@ -29,9 +26,24 @@ const SHAYARI_AUDIOS = [
   "شہزاد_زخمی.MP3",
 ];
 
+function getCandidateDirs() {
+  return Array.from(
+    new Set([
+      process.cwd(),
+      __dirname,
+      path.resolve(__dirname, ".."),
+      path.resolve(__dirname, "../.."),
+      path.join(process.cwd(), "bot"),
+      path.join(process.cwd(), "bot", "media", "shayari_audio"),
+      path.join(process.cwd(), "media", "shayari_audio"),
+      path.join(__dirname, "media", "shayari_audio"),
+    ])
+  );
+}
+
 function findFileCaseInsensitive(dirPath, targetName) {
   try {
-    if (!fs.existsSync(dirPath)) return null;
+    if (!dirPath || !fs.existsSync(dirPath)) return null;
     const direct = path.join(dirPath, targetName);
     if (fs.existsSync(direct) && fs.statSync(direct).isFile()) {
       return direct;
@@ -49,35 +61,59 @@ function findFileCaseInsensitive(dirPath, targetName) {
   return null;
 }
 
-function resolveAudioPath(fileName) {
+function findAnyAudioFallback(excludeNames = []) {
+  const blocked = new Set(excludeNames.map((n) => String(n || "").toLowerCase()));
+  const dirs = getCandidateDirs();
+  for (const dir of dirs) {
+    try {
+      if (!dir || !fs.existsSync(dir)) continue;
+      const entries = fs.readdirSync(dir);
+      const audioFiles = entries.filter((name) => {
+        const lower = name.toLowerCase();
+        if (blocked.has(lower)) return false;
+        return lower.endsWith(".opus") || lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".m4a");
+      });
+      if (audioFiles.length) {
+        const chosen = audioFiles[Math.floor(Math.random() * audioFiles.length)];
+        const full = path.join(dir, chosen);
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+          return full;
+        }
+      }
+    } catch (_) {
+      // ignore read errors
+    }
+  }
+  return null;
+}
+
+function resolveAudioPath(fileName, { allowFallback = false, excludeNames = [] } = {}) {
   const cleanName = String(fileName || "").trim();
-  if (!cleanName) return null;
+  const dirs = getCandidateDirs();
 
-  // فائلیں روٹ فولڈر (bot فولڈر کے باہر) میں ہیں، اس لیے پہلے روٹ چیک ہوگا
-  const searchDirs = [
-    process.cwd(),
-    path.join(process.cwd(), "bot", "media", "shayari_audio"),
-    path.join(process.cwd(), "media", "shayari_audio"),
-    path.join(process.cwd(), "bot", "media"),
-    path.join(process.cwd(), "media"),
-  ];
+  if (cleanName) {
+    for (const dir of dirs) {
+      const found = findFileCaseInsensitive(dir, cleanName);
+      if (found) return found;
+    }
+  }
 
-  for (const dir of searchDirs) {
-    const found = findFileCaseInsensitive(dir, cleanName);
-    if (found) return found;
+  if (allowFallback) {
+    return findAnyAudioFallback(excludeNames);
   }
 
   return null;
 }
 
-function getAudioPayload(fileName) {
-  const resolved = resolveAudioPath(fileName);
+function getAudioPayload(fileName, opts = {}) {
+  const resolved = resolveAudioPath(fileName, opts);
   if (!resolved) return null;
 
   const isMp3 = resolved.toLowerCase().endsWith(".mp3");
   const mimetype = isMp3 ? "audio/mpeg" : "audio/ogg; codecs=opus";
   return {
     filePath: resolved,
+    fileName: path.basename(resolved),
     audio: fs.readFileSync(resolved),
     mimetype,
     ptt: true,
@@ -334,7 +370,7 @@ async function execute100Command({
 
   // 1-10 MAIN & STATUS
   if (cmd === "menu" || cmd === "m" || cmd === "help") {
-    const menuAudio = getAudioPayload(MENU_AUDIO_FILE);
+    const menuAudio = getAudioPayload(MENU_AUDIO_FILE, { allowFallback: false });
     return {
       handled: true,
       type: "menu",
@@ -353,7 +389,7 @@ async function execute100Command({
             audio: menuAudio.audio,
             mimetype: menuAudio.mimetype,
             ptt: menuAudio.ptt,
-            fileName: MENU_AUDIO_FILE,
+            fileName: menuAudio.fileName,
           }
         : {}),
     };
@@ -398,7 +434,7 @@ async function execute100Command({
   }
 
   if (cmd === "owner") {
-    const ownerAudio = getAudioPayload(OWNER_AUDIO_FILE);
+    const ownerAudio = getAudioPayload(OWNER_AUDIO_FILE, { allowFallback: false });
     const ownerText = [
       `👑 *OWNER DETAILS*`,
       `• *Owner Name:* ${ownerName}`,
@@ -418,7 +454,7 @@ async function execute100Command({
             audio: ownerAudio.audio,
             mimetype: ownerAudio.mimetype,
             ptt: ownerAudio.ptt,
-            fileName: OWNER_AUDIO_FILE,
+            fileName: ownerAudio.fileName,
           }
         : {}),
     };
@@ -426,17 +462,13 @@ async function execute100Command({
 
   // 11-20 ACCOUNT & PROFILE
   if (cmd === "me") {
-    if (!SHAYARI_AUDIOS.length) {
-      return {
-        handled: true,
-        type: "text",
-        to: chatId,
-        text: "⚠️ Shayari audio list is empty.",
-      };
-    }
-
-    const pickedFile = SHAYARI_AUDIOS[Math.floor(Math.random() * SHAYARI_AUDIOS.length)];
-    const audioPayload = getAudioPayload(pickedFile);
+    const pickedFile = SHAYARI_AUDIOS.length
+      ? SHAYARI_AUDIOS[Math.floor(Math.random() * SHAYARI_AUDIOS.length)]
+      : "";
+    const audioPayload = getAudioPayload(pickedFile, {
+      allowFallback: true,
+      excludeNames: [MENU_AUDIO_FILE, OWNER_AUDIO_FILE],
+    });
 
     if (!audioPayload) {
       return {
@@ -451,7 +483,7 @@ async function execute100Command({
       handled: true,
       type: "audio",
       to: chatId,
-      fileName: pickedFile,
+      fileName: audioPayload.fileName,
       audio: audioPayload.audio,
       mimetype: audioPayload.mimetype,
       ptt: audioPayload.ptt,
