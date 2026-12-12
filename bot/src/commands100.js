@@ -2,12 +2,12 @@ const os = require("os");
 const fs = require("fs");
 const path = require("path");
 
-// اگر مینیو اور اونر کی آڈیو فائلیں بھی روٹ فولڈر میں ہیں تو ان کے اصلی نام یہاں لکھیں:
-const MENU_AUDIO_FILE = "menu_audio.opus"; // یا جو نام آپ نے رکھا ہے
-const OWNER_AUDIO_FILE = "owner_audio.opus"; // یا جو نام آپ نے رکھا ہے
+// روٹ فولڈر میں اپلوڈ کی گئی مینو اور اونر کی آڈیو فائلیں:
+const MENU_AUDIO_FILE = "AUD-20261212-WA0052.mp3";
+const OWNER_AUDIO_FILE = "AUD-20261212-WA0051.mp3";
 
 // اونر کا نمبر:
-const OWNER_NUMBER = "+92 329 8538273";
+const OWNER_NUMBER = "+92 325 6326517";
 
 const SHAYARI_AUDIOS = [
   "AUD-20261212-WA0031.opus",
@@ -53,7 +53,7 @@ function resolveAudioPath(fileName) {
   const cleanName = String(fileName || "").trim();
   if (!cleanName) return null;
 
-  // فائلیں روٹ فولڈر (فولڈر کے باہر) میں ہیں، اس لیے پہلے روٹ چیک ہوگا
+  // فائلیں روٹ فولڈر (bot فولڈر کے باہر) میں ہیں، اس لیے پہلے روٹ چیک ہوگا
   const searchDirs = [
     process.cwd(),
     path.join(process.cwd(), "bot", "media", "shayari_audio"),
