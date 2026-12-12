@@ -1,7 +1,10 @@
 const express = require("express");
 const cors = require("cors");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
+const { execFile } = require("child_process");
+const { promisify } = require("util");
 const config = require("./config");
 const { PersistentStore } = require("./store");
 const {
@@ -10,6 +13,7 @@ const {
   execute100Command,
 } = require("./commands100");
 
+const execFileAsync = promisify(execFile);
 const startTime = Date.now();
 const store = new PersistentStore();
 
@@ -19,7 +23,9 @@ const pairRateLimit = new Map();
 let lastConnectionError = null;
 
 const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
+const TEMP_ROOT = path.join(os.tmpdir(), "shahzad-007-media");
 fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
+fs.mkdirSync(TEMP_ROOT, { recursive: true });
 
 function normalizePhone(input) {
   return String(input || "").replace(/[^0-9]/g, "");
@@ -59,6 +65,7 @@ function extractTextAndMedia(msg) {
     m.imageMessage?.contextInfo ||
     m.videoMessage?.contextInfo ||
     m.audioMessage?.contextInfo ||
+    m.stickerMessage?.contextInfo ||
     null;
 
   const quotedMsg = contextInfo?.quotedMessage
@@ -100,6 +107,298 @@ function extractTextAndMedia(msg) {
   }
 
   return { text: String(text || ""), hasMedia, mediaType, quotedMsg };
+}
+
+async function downloadBaileysMediaBuffer(messageObj) {
+  if (!messageObj) return null;
+  const baileys = require("@whiskeysockets/baileys");
+  const { downloadContentFromMessage } = baileys;
+  if (typeof downloadContentFromMessage !== "function") return null;
+
+  const candidates = [
+    [messageObj.imageMessage, "image"],
+    [messageObj.videoMessage, "video"],
+    [messageObj.audioMessage, "audio"],
+    [messageObj.stickerMessage, "sticker"],
+    [messageObj.documentMessage, "document"],
+  ];
+
+  for (const [content, mediaKind] of candidates) {
+    if (!content) continue;
+    const stream = await downloadContentFromMessage(content, mediaKind);
+    const chunks = [];
+    for await (const chunk of stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    return { buffer: Buffer.concat(chunks), kind: mediaKind };
+  }
+  return null;
+}
+
+async function convertBufferWithFfmpeg(inputBuffer, inExt, outExt, extraArgs = []) {
+  const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const inPath = path.join(TEMP_ROOT, `in_${id}.${inExt}`);
+  const outPath = path.join(TEMP_ROOT, `out_${id}.${outExt}`);
+  fs.writeFileSync(inPath, inputBuffer);
+  try {
+    await execFileAsync("ffmpeg", ["-y", "-i", inPath, ...extraArgs, outPath], { timeout: 25000 });
+    return fs.readFileSync(outPath);
+  } finally {
+    fs.rmSync(inPath, { force: true });
+    fs.rmSync(outPath, { force: true });
+  }
+}
+
+async function processMediaCommand(sock, chatId, msg, result) {
+  const targetMessage = result.quotedMsg?.message || msg?.message;
+  let downloaded = null;
+  if (result.mediaBuffer && Buffer.isBuffer(result.mediaBuffer)) {
+    downloaded = { buffer: result.mediaBuffer, kind: result.mediaType || "image" };
+  } else {
+    downloaded = await downloadBaileysMediaBuffer(targetMessage);
+  }
+
+  if (!downloaded || !downloaded.buffer?.length) {
+    await sock.sendMessage(
+      chatId,
+      { text: "❌ Could not read media. Please send or reply directly to a photo, video, audio, or sticker." },
+      { quoted: msg }
+    );
+    return;
+  }
+
+  const tool = result.tool;
+  const buf = downloaded.buffer;
+
+  if (tool === "s" || tool === "sticker" || tool === "as") {
+    try {
+      const webpBuf = await convertBufferWithFfmpeg(
+        buf,
+        downloaded.kind === "video" ? "mp4" : "jpg",
+        "webp",
+        [
+          "-vf",
+          "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
+          "-vcodec",
+          "libwebp",
+          "-lossless",
+          "0",
+          "-compression_level",
+          "4",
+          "-q:v",
+          "75",
+          "-loop",
+          "0",
+          "-preset",
+          "default",
+          "-an",
+          "-vsync",
+          "0",
+        ]
+      );
+      await sock.sendMessage(chatId, { sticker: webpBuf }, { quoted: msg });
+    } catch {
+      await sock
+        .sendMessage(chatId, { sticker: buf }, { quoted: msg })
+        .catch(async () => {
+          await sock.sendMessage(
+            chatId,
+            { text: "⚠️ Sticker conversion requires `ffmpeg` installed on the server." },
+            { quoted: msg }
+          );
+        });
+    }
+    return;
+  }
+
+  if (tool === "toimg") {
+    try {
+      const pngBuf = await convertBufferWithFfmpeg(buf, "webp", "png");
+      await sock.sendMessage(chatId, { image: pngBuf, caption: "🖼️ Sticker converted to image" }, { quoted: msg });
+    } catch {
+      await sock.sendMessage(chatId, { image: buf, caption: "🖼️ Image output" }, { quoted: msg });
+    }
+    return;
+  }
+
+  if (tool === "tomp3") {
+    try {
+      const mp3Buf = await convertBufferWithFfmpeg(buf, downloaded.kind === "video" ? "mp4" : "ogg", "mp3", [
+        "-vn",
+        "-ab",
+        "128k",
+      ]);
+      await sock.sendMessage(
+        chatId,
+        { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false },
+        { quoted: msg }
+      );
+    } catch {
+      await sock.sendMessage(chatId, { text: "❌ Could not convert media to MP3." }, { quoted: msg });
+    }
+    return;
+  }
+
+  if (tool === "tomp4") {
+    try {
+      const mp4Buf = await convertBufferWithFfmpeg(buf, "webp", "mp4", [
+        "-movflags",
+        "faststart",
+        "-pix_fmt",
+        "yuv420p",
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+      ]);
+      await sock.sendMessage(chatId, { video: mp4Buf, caption: "🎬 Converted to MP4" }, { quoted: msg });
+    } catch {
+      await sock.sendMessage(chatId, { text: "❌ Could not convert sticker/media to MP4." }, { quoted: msg });
+    }
+    return;
+  }
+
+  if (tool === "crop" || tool === "resize" || tool === "blur" || tool === "take") {
+    try {
+      const vf =
+        tool === "blur"
+          ? "gblur=sigma=12"
+          : tool === "crop"
+          ? "crop=iw*0.8:ih*0.8"
+          : "scale=640:640:force_original_aspect_ratio=decrease";
+      const outImg = await convertBufferWithFfmpeg(buf, downloaded.kind === "sticker" ? "webp" : "jpg", "jpg", [
+        "-vf",
+        vf,
+      ]);
+      await sock.sendMessage(chatId, { image: outImg, caption: `🎨 Applied *${tool}*` }, { quoted: msg });
+    } catch {
+      await sock.sendMessage(chatId, { image: buf, caption: `🎨 Processed with *${tool}*` }, { quoted: msg });
+    }
+  }
+}
+
+async function executeSearchOrMusic(result) {
+  const provider = result.provider;
+  const query = result.query;
+
+  if (provider === "wiki") {
+    const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`;
+    const resp = await fetch(url, { headers: { "User-Agent": "ShahzadZakhmi007Bot/1.0" } });
+    if (!resp.ok) return { text: `❌ No Wikipedia summary found for *${query}*.` };
+    const data = await resp.json();
+    return {
+      text: `📚 *${data.title || query}*\n\n${data.extract || "No summary available."}${
+        data.content_urls?.desktop?.page ? `\n\n🔗 ${data.content_urls.desktop.page}` : ""
+      }`,
+    };
+  }
+
+  if (provider === "define") {
+    const word = encodeURIComponent(String(query).trim().split(/\s+/)[0]);
+    const resp = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${word}`);
+    if (!resp.ok) return { text: `❌ Definition not found for *${query}*.` };
+    const arr = await resp.json();
+    const def = arr?.[0]?.meanings?.[0]?.definitions?.[0]?.definition;
+    const partOfSpeech = arr?.[0]?.meanings?.[0]?.partOfSpeech || "";
+    return {
+      text: `📖 *${arr?.[0]?.word || query}* ${partOfSpeech ? `(${partOfSpeech})` : ""}\n• ${def || "No definition."}`,
+    };
+  }
+
+  if (provider === "weather") {
+    const geoResp = await fetch(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=1`
+    );
+    const geo = await geoResp.json();
+    const place = geo?.results?.[0];
+    if (!place) return { text: `❌ Location not found for *${query}*.` };
+    const wResp = await fetch(
+      `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current_weather=true`
+    );
+    const w = await wResp.json();
+    const cw = w?.current_weather;
+    return {
+      text: [
+        `🌤️ *Weather in ${place.name}, ${place.country || ""}*`,
+        `• *Temperature:* ${cw?.temperature ?? "N/A"}°C`,
+        `• *Wind Speed:* ${cw?.windspeed ?? "N/A"} km/h`,
+      ].join("\n"),
+    };
+  }
+
+  if (provider === "translate") {
+    const parts = String(query).trim().split(/\s+/);
+    const targetLang = parts.length > 1 && /^[a-z]{2,5}$/i.test(parts[0]) ? parts[0].toLowerCase() : "ur";
+    const textToTranslate = targetLang === parts[0]?.toLowerCase() ? parts.slice(1).join(" ") : query;
+    const trUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+      textToTranslate
+    )}&langpair=en|${encodeURIComponent(targetLang)}`;
+    const trResp = await fetch(trUrl);
+    const trData = await trResp.json();
+    const translated = trData?.responseData?.translatedText;
+    return {
+      text: translated
+        ? `🌐 *Translation (${targetLang}):*\n${translated}`
+        : `❌ Could not translate "${textToTranslate}".`,
+    };
+  }
+
+  if (provider === "play" || provider === "song" || provider === "music" || provider === "ytsearch") {
+    const searchResp = await fetch(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&limit=3`
+    );
+    if (searchResp.ok) {
+      const searchData = await searchResp.json();
+      const first = searchData?.results?.[0];
+      if (first) {
+        const lines = [
+          `🎵 *${provider.toUpperCase()} Result*`,
+          `• *Track:* ${first.trackName || query}`,
+          `• *Artist:* ${first.artistName || "Unknown"}`,
+          `• *Album:* ${first.collectionName || "Single"}`,
+          first.previewUrl ? `• *Preview URL:* ${first.previewUrl}` : "",
+          first.trackViewUrl ? `• *Link:* ${first.trackViewUrl}` : "",
+        ].filter(Boolean);
+        return {
+          text: lines.join("\n"),
+          audioUrl: provider !== "ytsearch" ? first.previewUrl || null : null,
+          title: `${first.trackName || query} - ${first.artistName || ""}`.trim(),
+        };
+      }
+    }
+    return { text: `🎵 No media track found right now for *${query}*. Please try another song title.` };
+  }
+
+  if (provider === "lyrics") {
+    const resp = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(query)}`);
+    if (resp.ok) {
+      const list = await resp.json();
+      const top = Array.isArray(list) ? list[0] : null;
+      const plain = top?.plainLyrics ? String(top.plainLyrics).slice(0, 1400) : "";
+      if (plain) {
+        return { text: `🎤 *Lyrics — ${top.trackName || query}*\n\n${plain}` };
+      }
+    }
+    return { text: `🎤 Lyrics not found for *${query}*.` };
+  }
+
+  if (provider === "news") {
+    const resp = await fetch(
+      `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(query)}&tags=story&hitsPerPage=5`
+    );
+    if (resp.ok) {
+      const data = await resp.json();
+      const hits = (data?.hits || []).slice(0, 5);
+      if (hits.length) {
+        return {
+          text: `📰 *Top News / Stories for "${query}":*\n\n${hits
+            .map((h, i) => `${i + 1}. *${h.title || "Story"}*\n   🔗 ${h.url || `https://news.ycombinator.com/item?id=${h.objectID}`}`)
+            .join("\n\n")}`,
+        };
+      }
+    }
+    return { text: `📰 No recent news found for *${query}*.` };
+  }
+
+  return { text: `🔎 Search completed for *${query}*.` };
 }
 
 function checkModerationViolations({ text, chatId, senderNum, isGroup, isAdmin, isOwner }) {
@@ -210,6 +509,18 @@ async function handleIncomingMessage({
   });
 }
 
+function buildForwardedChannelContext() {
+  return {
+    forwardingScore: 999,
+    isForwarded: true,
+    forwardedNewsletterMessageInfo: {
+      newsletterJid: config.channelJid || "120363431725172035@newsletter",
+      newsletterName: config.botName || "Shahzad Zakhmi 007",
+      serverMessageId: 101,
+    },
+  };
+}
+
 async function attachSocketEvents(sock, cleanNumber) {
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
     if (type !== "notify") return;
@@ -276,6 +587,95 @@ async function attachSocketEvents(sock, cleanNumber) {
 
         if (state.toggles.autoreact && typeof sock.sendMessage === "function") {
           await sock.sendMessage(chatId, { react: { text: "⚡", key: msg.key } }).catch(() => {});
+        }
+
+        if (result.type === "menu") {
+          const contextInfo = buildForwardedChannelContext();
+          const captionWithChannel = `${result.text}\n\n📢 *Channel:* ${config.officialChannelUrl}`;
+          if (config.officialDpUrl && typeof sock.sendMessage === "function") {
+            await sock
+              .sendMessage(
+                chatId,
+                {
+                  image: { url: config.officialDpUrl },
+                  caption: captionWithChannel,
+                  contextInfo,
+                },
+                { quoted: msg }
+              )
+              .catch(async () => {
+                await sock.sendMessage(chatId, { text: captionWithChannel, contextInfo }, { quoted: msg });
+              });
+          } else if (typeof sock.sendMessage === "function") {
+            await sock.sendMessage(chatId, { text: captionWithChannel, contextInfo }, { quoted: msg });
+          }
+          continue;
+        }
+
+        if (result.type === "media_process") {
+          await processMediaCommand(sock, chatId, msg, result);
+          continue;
+        }
+
+        if (result.type === "search_query") {
+          const out = await executeSearchOrMusic(result);
+          if (out.audioUrl && typeof sock.sendMessage === "function") {
+            await sock
+              .sendMessage(
+                chatId,
+                {
+                  audio: { url: out.audioUrl },
+                  mimetype: "audio/mpeg",
+                  ptt: false,
+                  contextInfo: buildForwardedChannelContext(),
+                },
+                { quoted: msg }
+              )
+              .catch(() => {});
+          }
+          if (out.text && typeof sock.sendMessage === "function") {
+            await sock.sendMessage(chatId, { text: out.text, contextInfo: buildForwardedChannelContext() }, { quoted: msg });
+          }
+          continue;
+        }
+
+        if (result.type === "shortlink_request" && result.url) {
+          try {
+            const resp = await fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(result.url)}`);
+            const shortUrl = await resp.text();
+            await sock.sendMessage(chatId, { text: `🔗 *Shortened URL:* ${shortUrl}` }, { quoted: msg });
+          } catch {
+            await sock.sendMessage(chatId, { text: "❌ Could not shorten URL right now." }, { quoted: msg });
+          }
+          continue;
+        }
+
+        if (result.type === "profile_pic" && result.targetJid && typeof sock.profilePictureUrl === "function") {
+          try {
+            const picUrl = await sock.profilePictureUrl(result.targetJid, "image");
+            await sock.sendMessage(chatId, { image: { url: picUrl }, caption: result.text }, { quoted: msg });
+          } catch {
+            await sock.sendMessage(chatId, { text: "⚠️ Profile picture is private or unavailable." }, { quoted: msg });
+          }
+          continue;
+        }
+
+        if (result.type === "logout_session" && result.phoneNumber) {
+          const targetClean = normalizePhone(result.phoneNumber);
+          const targetSock = activeSockets.get(targetClean);
+          if (targetSock) {
+            try {
+              if (typeof targetSock.logout === "function") await targetSock.logout();
+              targetSock.end(undefined);
+            } catch {
+              // ignore logout error
+            }
+            activeSockets.delete(targetClean);
+            connectedNumbers.delete(targetClean);
+          }
+          fs.rmSync(path.join(SESSIONS_ROOT, targetClean), { recursive: true, force: true });
+          await sock.sendMessage(chatId, { text: `🚪 Session *+${targetClean}* logged out and removed.` }, { quoted: msg });
+          continue;
         }
 
         if (result.type === "request_pairing" && result.phoneNumber) {
