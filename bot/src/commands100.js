@@ -248,6 +248,7 @@ async function execute100Command({
     : 0;
   const socketConnected = Boolean(runtime.socketConnected);
 
+  // 1-10 MAIN & STATUS
   if (cmd === "menu" || cmd === "m" || cmd === "help") {
     return {
       handled: true,
@@ -312,12 +313,27 @@ async function execute100Command({
     };
   }
 
+  // 11-20 ACCOUNT & PROFILE
   if (cmd === "me") {
+    const cleanNum = senderNum || "user";
+    const localNum = cleanNum.startsWith("92") && cleanNum.length === 12 ? `0${cleanNum.slice(2)}` : cleanNum;
+    const stateNow = store.getState();
+    const warnsForUser = stateNow.warnings?.[chatId]?.[cleanNum] || 0;
+    const cmdsUsed = Object.values(stateNow.commandCounts || {}).reduce((a, b) => a + b, 0);
     return {
       handled: true,
       type: "text",
       to: chatId,
-      text: `👤 *User:* @${senderNum || "user"}\n🔐 *Role:* ${isOwner ? "Owner" : isAdmin ? "Admin" : "Member"}`,
+      text: [
+        `👤 *USER PROFILE (.me)*`,
+        `• *Tag:* @${cleanNum}`,
+        `• *Number:* +${cleanNum} (${localNum})`,
+        `• *Role:* ${isOwner ? "👑 Owner" : isAdmin ? "🛡️ Admin" : "👥 Member"}`,
+        `• *Chat Type:* ${isGroup ? "Group" : "Private"}`,
+        `• *Bot Mode:* ${stateNow.mode}`,
+        `• *Warnings in Chat:* ${warnsForUser}/3`,
+        `• *Total Bot Cmds Run:* ${cmdsUsed}`,
+      ].join("\n"),
       mentions: senderId ? [senderId] : [],
     };
   }
@@ -413,6 +429,7 @@ async function execute100Command({
     };
   }
 
+  // 21-30 GROUP MANAGEMENT
   if (["tagall", "hidetag", "tagadmins", "admins", "members", "groupinfo", "grouplink", "revoke", "setname", "setdesc"].includes(cmd)) {
     if (!isGroup) {
       return { handled: true, type: "text", to: chatId, text: "⚠️ This command only works inside a WhatsApp group." };
@@ -435,7 +452,12 @@ async function execute100Command({
     }
 
     if (cmd === "members") {
-      return { handled: true, type: "text", to: chatId, text: `👥 *Total Members:* ${allIds.length}` };
+      return {
+        handled: true,
+        type: "text",
+        to: chatId,
+        text: `👥 *Total Members:* ${allIds.length}`,
+      };
     }
 
     if (cmd === "groupinfo") {
@@ -455,7 +477,13 @@ async function execute100Command({
 
     if (cmd === "tagall" || cmd === "hidetag") {
       const msgBody = rawArgs || "Attention everyone!";
-      const mentionText = cmd === "hidetag" ? "" : `\n\n${allIds.map((id) => `@${id.split("@")[0]}`).join(" ")}`;
+      const mentionLines = allIds
+        .map((id, idx) => {
+          const num = String(id).split("@")[0].split(":")[0];
+          return `${idx + 1}. @${num}`;
+        })
+        .join("\n");
+      const mentionText = cmd === "hidetag" ? "" : `\n\n${mentionLines}`;
       return {
         handled: true,
         type: "text",
@@ -467,11 +495,17 @@ async function execute100Command({
 
     if (cmd === "tagadmins") {
       const msgBody = rawArgs || "Admins attention!";
+      const adminLines = adminIds
+        .map((id, idx) => {
+          const num = String(id).split("@")[0].split(":")[0];
+          return `${idx + 1}. @${num}`;
+        })
+        .join("\n");
       return {
         handled: true,
         type: "text",
         to: chatId,
-        text: `🛡️ *Admins Notice*\n💬 ${msgBody}\n\n${adminIds.map((id) => `@${id.split("@")[0]}`).join(" ")}`,
+        text: `🛡️ *Admins Notice*\n💬 ${msgBody}\n\n${adminLines}`,
         mentions: adminIds,
       };
     }
@@ -495,6 +529,7 @@ async function execute100Command({
     }
   }
 
+  // 31-40 ADMIN TOOLS
   if (["kick", "add", "promote", "demote", "warn", "warnings", "resetwarn", "mute", "unmute", "delete"].includes(cmd)) {
     if (cmd === "warnings") {
       const chatWarns = state.warnings[chatId] || {};
@@ -572,6 +607,7 @@ async function execute100Command({
     }
   }
 
+  // 41-50 SECURITY & MODERATION
   const securityToggleMap = {
     antilink: "antilink",
     antibadword: "antibadword",
@@ -618,6 +654,7 @@ async function execute100Command({
     return { handled: true, type: "text", to: chatId, text: `✅ Allowed link pattern added: \`${p}\`` };
   }
 
+  // 51-60 AUTOMATIC FEATURES
   const autoToggleMap = {
     welcome: "welcome",
     goodbye: "goodbye",
@@ -640,6 +677,7 @@ async function execute100Command({
     return { handled: true, type: "text", to: chatId, text: `🤖 *${cmd}* is now *${val ? "ON" : "OFF"}*.` };
   }
 
+  // 61-70 STICKER & MEDIA
   if (["s", "sticker", "as", "toimg", "tomp4", "tomp3", "take", "crop", "resize", "blur"].includes(cmd)) {
     if (!hasMedia && !quotedMsg?.message) {
       return {
@@ -662,6 +700,7 @@ async function execute100Command({
     };
   }
 
+  // 71-80 MUSIC & SEARCH
   if (["play", "song", "music", "ytsearch", "lyrics", "weather", "translate", "wiki", "define", "news"].includes(cmd)) {
     if (!rawArgs) {
       return { handled: true, type: "text", to: chatId, text: `🔎 Usage: \`${prefix}${cmd} <query>\`` };
@@ -677,6 +716,7 @@ async function execute100Command({
     };
   }
 
+  // 81-90 OWNER SETTINGS
   if (cmd === "public") {
     store.setMode("PUBLIC");
     return { handled: true, type: "text", to: chatId, text: "🌐 Bot switched to *PUBLIC* mode." };
@@ -741,6 +781,7 @@ async function execute100Command({
     return { handled: true, type: "text", to: chatId, text: `👤 Owner name updated to *${o}*.` };
   }
 
+  // 91-100 UTILITIES
   if (cmd === "calc") {
     if (!rawArgs) return { handled: true, type: "text", to: chatId, text: `🧮 Usage: \`${prefix}calc 25 * 4 + 10\`` };
     try {
