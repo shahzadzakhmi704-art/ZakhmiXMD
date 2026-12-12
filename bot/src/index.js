@@ -28,29 +28,21 @@ const MEDIA_FOLDER = path.join(process.cwd(), "bot/media");
 fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
 fs.mkdirSync(TEMP_ROOT, { recursive: true });
 
+// 109 اور 110 والی آڈیو فائلیں
 const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
 const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
 
-const MAIL_AUDIOS = [
-  "AUD-20261212-WA0093.opus",
-  "AUD-20261212-WA0094.opus",
-  "AUD-20261212-WA0095.opus",
-  "AUD-20261212-WA0096.opus",
-  "AUD-20261212-WA0097.opus",
-  "AUD-20261212-WA0098.opus",
-  "AUD-20261212-WA0099.opus",
-  "AUD-20261212-WA0100.opus",
-  "AUD-20261212-WA0101.opus",
-  "AUD-20261212-WA0102.opus",
-  "AUD-20261212-WA0103.opus",
-  "AUD-20261212-WA0104.opus",
-  "AUD-20261212-WA0105.opus",
-  "AUD-20261212-WA0106.opus",
-  "AUD-20261212-WA0107.opus",
-  "AUD-20261212-WA0108.opus",
-];
+// .mail اور .me پر صرف ایک ہی آڈیو (اپنی مرضی کی ایک فائل کا نام رکھیں)
+const SINGLE_MAIL_AUDIO = "AUD-20261212-WA0093.opus";
+const ME_AUDIO = "AUD-20261212-WA0093.opus";
 
-let mailAudioIndex = 0;
+const COMMAND_REACTIONS = {
+  menu: "📜",
+  owner: "👑",
+  mail: "💌",
+  me: "✨",
+  react: "⚡",
+};
 
 function normalizePhone(input) {
   return String(input || "").replace(/[^0-9]/g, "");
@@ -562,28 +554,43 @@ function buildForwardedChannelContext() {
   };
 }
 
+function resolveMediaFilePath(fileName) {
+  const candidate1 = path.join(MEDIA_FOLDER, fileName);
+  if (fs.existsSync(candidate1)) return candidate1;
+  const candidate2 = path.join(__dirname, "bot/media", fileName);
+  if (fs.existsSync(candidate2)) return candidate2;
+  const candidate3 = path.join(__dirname, "media", fileName);
+  if (fs.existsSync(candidate3)) return candidate3;
+  return candidate1;
+}
+
 async function sendLocalAudioFile(sock, chatId, fileName, msg, ptt = false) {
   if (!fileName || typeof sock.sendMessage !== "function") return false;
-  const fullPath = path.join(MEDIA_FOLDER, fileName);
+  const fullPath = resolveMediaFilePath(fileName);
   if (!fs.existsSync(fullPath)) {
     await sock.sendMessage(chatId, { text: `❌ Audio file not found: ${fileName}` }, { quoted: msg });
     return false;
   }
 
+  const fileBuffer = fs.readFileSync(fullPath);
   const isMp3 = fileName.toLowerCase().endsWith(".mp3");
-  const mimetype = isMp3 ? "audio/mpeg" : "audio/ogg; codecs=opus";
 
+  // MP3 کے لیے ptt: false رکھیں تاکہ WhatsApp پر آڈیو ٹریک کی طرح چلے
   await sock.sendMessage(
     chatId,
     {
-      audio: fs.readFileSync(fullPath),
-      mimetype,
-      ptt,
-      contextInfo: buildForwardedChannelContext(),
+      audio: fileBuffer,
+      mimetype: isMp3 ? "audio/mpeg" : "audio/ogg; codecs=opus",
+      ptt: isMp3 ? false : Boolean(ptt),
     },
     { quoted: msg }
   );
   return true;
+}
+
+async function sendReactionEmoji(sock, chatId, key, emoji) {
+  if (!emoji || !key || typeof sock.sendMessage !== "function") return;
+  await sock.sendMessage(chatId, { react: { text: emoji, key } }).catch(() => {});
 }
 
 async function sendVoiceNoteIfPresent(sock, chatId, result, msg) {
@@ -638,17 +645,39 @@ async function attachSocketEvents(sock, cleanNumber) {
 
         const trimmedText = text.trim();
         const prefix = state.prefix || ".";
-        const lowerText = trimmedText.toLowerCase();
+        const parsedDirect = parseCommand(trimmedText, prefix);
 
-        if (lowerText === `${prefix}menu`) {
-          await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
-        } else if (lowerText === `${prefix}owner`) {
-          await sendLocalAudioFile(sock, chatId, OWNER_AUDIO, msg, false);
-        } else if (lowerText === `${prefix}mail`) {
-          const nextAudio = MAIL_AUDIOS[mailAudioIndex];
-          mailAudioIndex = (mailAudioIndex + 1) % MAIL_AUDIOS.length;
-          await sendLocalAudioFile(sock, chatId, nextAudio, msg, false);
-          continue;
+        // کمانڈ کے مطابق ری ایکٹ لگائیں (مثال: .react ❤️ یا خودکار کمانڈ ایموجی)
+        if (parsedDirect) {
+          if (parsedDirect.command === "react") {
+            const customEmoji = (parsedDirect.args[0] || "⚡").trim();
+            const targetKey = quotedMsg?.key || msg.key;
+            await sendReactionEmoji(sock, chatId, targetKey, customEmoji);
+            continue;
+          }
+
+          const cmdEmoji = COMMAND_REACTIONS[parsedDirect.command] || "⚡";
+          await sendReactionEmoji(sock, chatId, msg.key, cmdEmoji);
+
+          if (parsedDirect.command === "menu") {
+            await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
+            continue;
+          }
+
+          if (parsedDirect.command === "owner") {
+            await sendLocalAudioFile(sock, chatId, OWNER_AUDIO, msg, false);
+            continue;
+          }
+
+          if (parsedDirect.command === "mail") {
+            await sendLocalAudioFile(sock, chatId, SINGLE_MAIL_AUDIO, msg, false);
+            continue;
+          }
+
+          if (parsedDirect.command === "me") {
+            await sendLocalAudioFile(sock, chatId, ME_AUDIO, msg, false);
+            continue;
+          }
         }
 
         let groupMeta = {};
