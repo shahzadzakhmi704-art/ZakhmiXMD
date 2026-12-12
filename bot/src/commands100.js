@@ -24,11 +24,36 @@ const SHAYARI_AUDIOS = [
   "AUD-20261212-WA0045.opus",
   "AUD-20261212-WA0046.opus",
   "شہزاد_زخمی.MP3",
-  "#U0634#U06c1#U0632#U0627#U062f_#U0632#U062e#U0645#U06cc.MP3",
 ];
 
-function getSearchDirs() {
-  const baseCandidates = [
+const AUDIO_EXTENSIONS = new Set([".opus", ".mp3", ".ogg", ".m4a", ".wav"]);
+
+function collectAllFilesDeep(startDir, maxDepth = 4, depth = 0, out = [], visited = new Set()) {
+  if (!startDir || depth > maxDepth) return out;
+  try {
+    const real = fs.realpathSync(startDir);
+    if (visited.has(real)) return out;
+    visited.add(real);
+
+    if (!fs.existsSync(real) || !fs.statSync(real).isDirectory()) return out;
+    const entries = fs.readdirSync(real, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "sessions") continue;
+      const full = path.join(real, entry.name);
+      if (entry.isFile()) {
+        out.push(full);
+      } else if (entry.isDirectory() && depth < maxDepth) {
+        collectAllFilesDeep(full, maxDepth, depth + 1, out, visited);
+      }
+    }
+  } catch (_) {}
+  return out;
+}
+
+function getAllProjectFiles() {
+  const roots = [
+    path.resolve(__dirname, "..", "media"),
+    path.resolve(process.cwd(), "media"),
     process.cwd(),
     path.resolve(process.cwd(), ".."),
     path.resolve(process.cwd(), "../.."),
@@ -39,91 +64,73 @@ function getSearchDirs() {
     "/app",
   ];
 
-  const expanded = new Set();
-  for (const dir of baseCandidates) {
-    if (!dir) continue;
-    expanded.add(dir);
-    try {
-      if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
-        const children = fs.readdirSync(dir, { withFileTypes: true });
-        for (const child of children) {
-          if (child.isDirectory() && child.name !== "node_modules" && child.name !== ".git") {
-            expanded.add(path.join(dir, child.name));
-          }
-        }
+  const all = [];
+  const seenFiles = new Set();
+
+  for (const r of roots) {
+    const files = collectAllFilesDeep(r, 3, 0, []);
+    for (const f of files) {
+      if (!seenFiles.has(f)) {
+        seenFiles.add(f);
+        all.push(f);
       }
-    } catch (_) {}
+    }
   }
 
-  return Array.from(expanded);
+  return all;
 }
 
-function findInDir(dir, targetName) {
-  try {
-    if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return null;
-    const exact = path.join(dir, targetName);
-    if (fs.existsSync(exact) && fs.statSync(exact).isFile()) return exact;
-
-    const lowerTarget = String(targetName || "").toLowerCase();
-    const files = fs.readdirSync(dir);
-    const match = files.find((f) => f.toLowerCase() === lowerTarget);
-    if (match) {
-      const full = path.join(dir, match);
-      if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
-    }
-  } catch (_) {}
-  return null;
-}
-
-function findAnyAudio(excludeList = []) {
+function findMatchingAudioFile(targetName, excludeList = []) {
   const excluded = new Set(excludeList.map((x) => String(x || "").toLowerCase()));
-  const foundFiles = [];
+  const allFiles = getAllProjectFiles();
+  const cleanTarget = String(targetName || "").trim().toLowerCase();
 
-  for (const dir of getSearchDirs()) {
-    try {
-      if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
-      const entries = fs.readdirSync(dir).filter((name) => {
-        const l = name.toLowerCase();
-        if (excluded.has(l)) return false;
-        return l.endsWith(".opus") || l.endsWith(".mp3") || l.endsWith(".ogg") || l.endsWith(".m4a");
+  if (cleanTarget) {
+    const exactMatch = allFiles.find((f) => path.basename(f).toLowerCase() === cleanTarget);
+    if (exactMatch && fs.existsSync(exactMatch) && fs.statSync(exactMatch).isFile()) {
+      return exactMatch;
+    }
+
+    const baseWithoutExt = cleanTarget.replace(/\.[a-z0-9]+$/i, "");
+    if (baseWithoutExt.length >= 4) {
+      const partialMatch = allFiles.find((f) => {
+        const b = path.basename(f).toLowerCase();
+        const ext = path.extname(b);
+        return AUDIO_EXTENSIONS.has(ext) && b.includes(baseWithoutExt);
       });
-      for (const picked of entries) {
-        const full = path.join(dir, picked);
-        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-          foundFiles.push(full);
-        }
-      }
-    } catch (_) {}
-  }
-
-  if (!foundFiles.length) return null;
-  return foundFiles[Math.floor(Math.random() * foundFiles.length)];
-}
-
-function loadAudio(fileName, { fallback = false, exclude = [] } = {}) {
-  let fullPath = null;
-  const cleanName = String(fileName || "").trim();
-
-  if (cleanName) {
-    for (const dir of getSearchDirs()) {
-      fullPath = findInDir(dir, cleanName);
-      if (fullPath) break;
+      if (partialMatch) return partialMatch;
     }
   }
 
-  if (!fullPath && fallback) {
-    fullPath = findAnyAudio(exclude);
-  }
+  const candidates = allFiles.filter((f) => {
+    const base = path.basename(f).toLowerCase();
+    const ext = path.extname(base);
+    if (!AUDIO_EXTENSIONS.has(ext)) return false;
+    if (excluded.has(base)) return false;
+    return true;
+  });
 
+  if (!candidates.length) return null;
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
+function loadAudio(fileName, { exclude = [] } = {}) {
+  const fullPath = findMatchingAudioFile(fileName, exclude);
   if (!fullPath) return null;
 
-  const isMp3 = fullPath.toLowerCase().endsWith(".mp3");
-  return {
-    fileName: path.basename(fullPath),
-    audio: fs.readFileSync(fullPath),
-    mimetype: isMp3 ? "audio/mpeg" : "audio/ogg; codecs=opus",
-    ptt: true,
-  };
+  try {
+    const buf = fs.readFileSync(fullPath);
+    if (!buf || !buf.length) return null;
+    const isMp3 = fullPath.toLowerCase().endsWith(".mp3");
+    return {
+      fileName: path.basename(fullPath),
+      audio: buf,
+      mimetype: isMp3 ? "audio/mpeg" : "audio/ogg; codecs=opus",
+      ptt: true,
+    };
+  } catch (_) {
+    return null;
+  }
 }
 
 const COMMAND_CATEGORIES = [
@@ -378,7 +385,7 @@ async function execute100Command({
   const socketConnected = Boolean(runtime.socketConnected);
 
   if (cmd === "menu" || cmd === "m" || cmd === "help") {
-    const menuVoice = loadAudio(MENU_AUDIO_FILE, { fallback: true });
+    const menuVoice = loadAudio(MENU_AUDIO_FILE);
     return {
       handled: true,
       type: "menu",
@@ -435,7 +442,7 @@ async function execute100Command({
   }
 
   if (cmd === "owner") {
-    const ownerVoice = loadAudio(OWNER_AUDIO_FILE, { fallback: true });
+    const ownerVoice = loadAudio(OWNER_AUDIO_FILE);
     return {
       handled: true,
       type: ownerVoice ? "owner_with_audio" : "text",
@@ -456,17 +463,16 @@ async function execute100Command({
     const chosen = SHAYARI_AUDIOS.length
       ? SHAYARI_AUDIOS[Math.floor(Math.random() * SHAYARI_AUDIOS.length)]
       : "";
-    const voice = loadAudio(chosen, {
-      fallback: true,
-      exclude: [MENU_AUDIO_FILE, OWNER_AUDIO_FILE],
-    });
+    const voice =
+      loadAudio(chosen, { exclude: [MENU_AUDIO_FILE, OWNER_AUDIO_FILE] }) ||
+      loadAudio(chosen);
 
     if (!voice) {
       return {
         handled: true,
         type: "text",
         to: chatId,
-        text: `⚠️ Audio file not found: \`${chosen}\``,
+        text: "⚠️ کوئی آڈیو فائل سرور پر نہیں ملی۔ براہِ کرم `.opus` یا `.mp3` فائلیں `bot/media/` یا پروجیکٹ فولڈر میں رکھ کر redeploy کریں۔",
       };
     }
 
