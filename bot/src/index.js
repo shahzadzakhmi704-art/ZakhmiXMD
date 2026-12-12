@@ -20,6 +20,7 @@ const store = new PersistentStore();
 const activeSockets = new Map();
 const connectedNumbers = new Set();
 const pairRateLimit = new Map();
+const userCommandCooldown = new Map();
 let lastConnectionError = null;
 
 const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
@@ -32,17 +33,38 @@ fs.mkdirSync(TEMP_ROOT, { recursive: true });
 const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
 const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
 
-// .mail اور .me پر صرف ایک ہی آڈیو (اپنی مرضی کی ایک فائل کا نام رکھیں)
-const SINGLE_MAIL_AUDIO = "AUD-20261212-WA0093.opus";
+// .me اور .mail پر ایک ہی مقررہ آڈیو فائل
 const ME_AUDIO = "AUD-20261212-WA0093.opus";
+const SINGLE_MAIL_AUDIO = "AUD-20261212-WA0093.opus";
 
 const COMMAND_REACTIONS = {
   menu: "📜",
+  m: "📜",
   owner: "👑",
-  mail: "💌",
   me: "✨",
+  mail: "💌",
+  song: "🎶",
+  play: "🎵",
+  s: "🎨",
+  sticker: "🎨",
+  as: "🌟",
+  tagall: "📣",
+  kick: "🚫",
+  kickall: "🚫",
+  pair: "🔐",
   react: "⚡",
 };
+
+// آٹو ریپیئر: غیر متوقع ایررز پر پورا پراسیس گرنے سے بچائیں
+process.on("uncaughtException", (err) => {
+  lastConnectionError = `UncaughtException: ${err?.message || String(err)}`;
+  console.error("[ShahzadXMD AutoRepair] uncaughtException:", lastConnectionError);
+});
+
+process.on("unhandledRejection", (reason) => {
+  lastConnectionError = `UnhandledRejection: ${reason?.message || String(reason)}`;
+  console.error("[ShahzadXMD AutoRepair] unhandledRejection:", lastConnectionError);
+});
 
 function normalizePhone(input) {
   return String(input || "").replace(/[^0-9]/g, "");
@@ -217,21 +239,12 @@ async function processMediaCommand(sock, chatId, msg, result) {
         ]
       );
       await sock.sendMessage(chatId, { sticker: webpBuf }, { quoted: msg });
-    } catch (err) {
-      if (downloaded.kind === "image") {
-        await sock.sendMessage(chatId, { sticker: buf }, { quoted: msg }).catch(async () => {
-          await sock.sendMessage(
-            chatId,
-            { text: `⚠️ Sticker conversion failed (${err.message || "ffmpeg required on server"}).` },
-            { quoted: msg }
-          );
-        });
+    } catch {
+      // اگر ffmpeg دستیاب نہ ہو تو براہِ راست میڈیا بھیجیں تاکہ سیاہ/خالی بفر نہ جائے
+      if (downloaded.kind === "video") {
+        await sock.sendMessage(chatId, { video: buf, caption: "🎬 Media output" }, { quoted: msg }).catch(() => {});
       } else {
-        await sock.sendMessage(
-          chatId,
-          { text: `⚠️ Video/media sticker requires ffmpeg on the server (${err.message || "failed"}).` },
-          { quoted: msg }
-        );
+        await sock.sendMessage(chatId, { image: buf, caption: "🖼️ Sticker source image" }, { quoted: msg }).catch(() => {});
       }
     }
     return;
@@ -375,16 +388,38 @@ async function executeSearchOrMusic(result) {
       const searchData = await searchResp.json();
       const first = searchData?.results?.[0];
       if (first) {
+        const artworkUrl = first.artworkUrl100
+          ? String(first.artworkUrl100).replace("100x100bb", "600x600bb")
+          : null;
         const lines = [
-          `🎵 *${provider.toUpperCase()} Result*`,
+          `🎶 *${provider.toUpperCase()} DETAILS*`,
           `• *Track:* ${first.trackName || query}`,
           `• *Artist:* ${first.artistName || "Unknown"}`,
           `• *Album:* ${first.collectionName || "Single"}`,
-          first.previewUrl ? `• *Preview URL:* ${first.previewUrl}` : "",
+          first.releaseDate ? `• *Released:* ${String(first.releaseDate).slice(0, 10)}` : "",
+          first.previewUrl ? `• *Audio Stream:* ${first.previewUrl}` : "",
           first.trackViewUrl ? `• *Link:* ${first.trackViewUrl}` : "",
         ].filter(Boolean);
+
+        let audioBuffer = null;
+        if (provider !== "ytsearch" && first.previewUrl) {
+          try {
+            const audioResp = await fetch(first.previewUrl);
+            if (audioResp.ok) {
+              const arrBuf = await audioResp.arrayBuffer();
+              if (arrBuf.byteLength > 0) {
+                audioBuffer = Buffer.from(arrBuf);
+              }
+            }
+          } catch {
+            // fallback to URL or text details
+          }
+        }
+
         return {
           text: lines.join("\n"),
+          imageUrl: artworkUrl,
+          audioBuffer,
           audioUrl: provider !== "ytsearch" ? first.previewUrl || null : null,
           title: `${first.trackName || query} - ${first.artistName || ""}`.trim(),
         };
@@ -555,13 +590,16 @@ function buildForwardedChannelContext() {
 }
 
 function resolveMediaFilePath(fileName) {
-  const candidate1 = path.join(MEDIA_FOLDER, fileName);
-  if (fs.existsSync(candidate1)) return candidate1;
-  const candidate2 = path.join(__dirname, "bot/media", fileName);
-  if (fs.existsSync(candidate2)) return candidate2;
-  const candidate3 = path.join(__dirname, "media", fileName);
-  if (fs.existsSync(candidate3)) return candidate3;
-  return candidate1;
+  const candidates = [
+    path.join(MEDIA_FOLDER, fileName),
+    path.join(__dirname, "bot/media", fileName),
+    path.join(__dirname, "media", fileName),
+    path.join(process.cwd(), "media", fileName),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return candidates[0];
 }
 
 async function sendLocalAudioFile(sock, chatId, fileName, msg, ptt = false) {
@@ -575,7 +613,6 @@ async function sendLocalAudioFile(sock, chatId, fileName, msg, ptt = false) {
   const fileBuffer = fs.readFileSync(fullPath);
   const isMp3 = fileName.toLowerCase().endsWith(".mp3");
 
-  // MP3 کے لیے ptt: false رکھیں تاکہ WhatsApp پر آڈیو ٹریک کی طرح چلے
   await sock.sendMessage(
     chatId,
     {
@@ -591,6 +628,32 @@ async function sendLocalAudioFile(sock, chatId, fileName, msg, ptt = false) {
 async function sendReactionEmoji(sock, chatId, key, emoji) {
   if (!emoji || !key || typeof sock.sendMessage !== "function") return;
   await sock.sendMessage(chatId, { react: { text: emoji, key } }).catch(() => {});
+}
+
+async function sendFormattedTagAll(sock, chatId, groupMeta, msg, customMessage = "") {
+  const participants = Array.isArray(groupMeta?.participants) ? groupMeta.participants : [];
+  if (!participants.length) {
+    await sock.sendMessage(chatId, { text: "⚠️ Group participants not available right now." }, { quoted: msg });
+    return;
+  }
+
+  const nowTime = new Date().toLocaleTimeString("en-GB", { hour12: false });
+  const mentions = [];
+  const lines = [
+    `📣 *MEMBER TAG ALL*  🕒 *${nowTime}*`,
+    customMessage ? `💬 *Note:* ${customMessage}` : "",
+    "────────────────────────",
+  ].filter(Boolean);
+
+  participants.forEach((p, idx) => {
+    const jid = p?.id;
+    const num = normalizeJidUser(jid);
+    if (!jid || !num) return;
+    mentions.push(jid);
+    lines.push(`✨ *${idx + 1}.*  @${num}  🕒 _${nowTime}_`);
+  });
+
+  await sock.sendMessage(chatId, { text: lines.join("\n"), mentions }, { quoted: msg });
 }
 
 async function sendVoiceNoteIfPresent(sock, chatId, result, msg) {
@@ -633,6 +696,13 @@ async function attachSocketEvents(sock, cleanNumber) {
           continue;
         }
 
+        // ہائی لوڈ پر اسپیم/لوپ روکنے کے لیے ہلکا فی-یوزر cooldown
+        const cdKey = `${senderNum || chatId}`;
+        const nowTs = Date.now();
+        const prevTs = userCommandCooldown.get(cdKey) || 0;
+        if (nowTs - prevTs < 350) continue;
+        userCommandCooldown.set(cdKey, nowTs);
+
         if (state.toggles.autoread && typeof sock.readMessages === "function") {
           await sock.readMessages([msg.key]).catch(() => {});
         }
@@ -647,39 +717,6 @@ async function attachSocketEvents(sock, cleanNumber) {
         const prefix = state.prefix || ".";
         const parsedDirect = parseCommand(trimmedText, prefix);
 
-        // کمانڈ کے مطابق ری ایکٹ لگائیں (مثال: .react ❤️ یا خودکار کمانڈ ایموجی)
-        if (parsedDirect) {
-          if (parsedDirect.command === "react") {
-            const customEmoji = (parsedDirect.args[0] || "⚡").trim();
-            const targetKey = quotedMsg?.key || msg.key;
-            await sendReactionEmoji(sock, chatId, targetKey, customEmoji);
-            continue;
-          }
-
-          const cmdEmoji = COMMAND_REACTIONS[parsedDirect.command] || "⚡";
-          await sendReactionEmoji(sock, chatId, msg.key, cmdEmoji);
-
-          if (parsedDirect.command === "menu") {
-            await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
-            continue;
-          }
-
-          if (parsedDirect.command === "owner") {
-            await sendLocalAudioFile(sock, chatId, OWNER_AUDIO, msg, false);
-            continue;
-          }
-
-          if (parsedDirect.command === "mail") {
-            await sendLocalAudioFile(sock, chatId, SINGLE_MAIL_AUDIO, msg, false);
-            continue;
-          }
-
-          if (parsedDirect.command === "me") {
-            await sendLocalAudioFile(sock, chatId, ME_AUDIO, msg, false);
-            continue;
-          }
-        }
-
         let groupMeta = {};
         let isAdmin = isOwner;
 
@@ -692,6 +729,126 @@ async function attachSocketEvents(sock, cleanNumber) {
             }
           } catch {
             // ignore metadata lookup failure
+          }
+        }
+
+        if (parsedDirect) {
+          const cmdEmoji = COMMAND_REACTIONS[parsedDirect.command] || "⚡";
+          await sendReactionEmoji(sock, chatId, msg.key, cmdEmoji);
+
+          if (parsedDirect.command === "react") {
+            const customEmoji = (parsedDirect.args[0] || "⚡").trim();
+            const targetKey = quotedMsg?.key || msg.key;
+            await sendReactionEmoji(sock, chatId, targetKey, customEmoji);
+            continue;
+          }
+
+          if (parsedDirect.command === "menu") {
+            await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
+            continue;
+          }
+
+          if (parsedDirect.command === "owner") {
+            await sendLocalAudioFile(sock, chatId, OWNER_AUDIO, msg, false);
+            continue;
+          }
+
+          if (parsedDirect.command === "me") {
+            await sendLocalAudioFile(sock, chatId, ME_AUDIO, msg, false);
+            continue;
+          }
+
+          if (parsedDirect.command === "mail") {
+            await sendLocalAudioFile(sock, chatId, SINGLE_MAIL_AUDIO, msg, false);
+            continue;
+          }
+
+          if (parsedDirect.command === "song") {
+            const query = parsedDirect.rawArgs;
+            if (!query) {
+              await sock.sendMessage(chatId, { text: "🎶 براہِ کرم گانے کا نام لکھیں، مثلاً: `.song laal pari`" }, { quoted: msg });
+              continue;
+            }
+            const out = await executeSearchOrMusic({ provider: "song", query });
+            if (out.imageUrl) {
+              await sock
+                .sendMessage(chatId, { image: { url: out.imageUrl }, caption: out.text || "" }, { quoted: msg })
+                .catch(async () => {
+                  if (out.text) await sock.sendMessage(chatId, { text: out.text }, { quoted: msg }).catch(() => {});
+                });
+            } else if (out.text) {
+              await sock.sendMessage(chatId, { text: out.text }, { quoted: msg }).catch(() => {});
+            }
+
+            if (out.audioBuffer) {
+              await sock
+                .sendMessage(chatId, { audio: out.audioBuffer, mimetype: "audio/mp4", ptt: false }, { quoted: msg })
+                .catch(() => {});
+            } else if (out.audioUrl) {
+              await sock
+                .sendMessage(chatId, { audio: { url: out.audioUrl }, mimetype: "audio/mp4", ptt: false }, { quoted: msg })
+                .catch(() => {});
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "tagall") {
+            if (!isGroup) {
+              await sock.sendMessage(chatId, { text: "👥 یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              continue;
+            }
+            await sendFormattedTagAll(sock, chatId, groupMeta, msg, parsedDirect.rawArgs);
+            continue;
+          }
+
+          if (parsedDirect.command === "kickall") {
+            if (!isGroup) {
+              await sock.sendMessage(chatId, { text: "👥 یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              continue;
+            }
+            if (!isAdmin && !isOwner) {
+              await sock.sendMessage(chatId, { text: "🛡️ صرف ایڈمن یا اونر ممبرز کو نکال سکتے ہیں۔" }, { quoted: msg });
+              continue;
+            }
+            const botNum = normalizeJidUser(sock?.user?.id || cleanNumber);
+            const targets = (groupMeta?.participants || [])
+              .filter((p) => {
+                const num = normalizeJidUser(p?.id);
+                return num && num !== botNum && num !== configuredOwner && !p?.admin;
+              })
+              .map((p) => p.id);
+
+            if (targets.length && typeof sock.groupParticipantsUpdate === "function") {
+              await sock.groupParticipantsUpdate(chatId, targets, "remove").catch(() => {});
+              await sock.sendMessage(chatId, { text: `🚫 *${targets.length}* ممبرز گروپ سے نکال دیے گئے۔` }, { quoted: msg });
+            } else {
+              await sock.sendMessage(chatId, { text: "⚠️ نکالنے کے لیے کوئی غیر ایڈمن ممبر نہیں ملا۔" }, { quoted: msg });
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "pair") {
+            const targetPhone = normalizePhone(parsedDirect.rawArgs || senderNum);
+            if (!targetPhone || targetPhone.length < 8 || targetPhone.length > 15) {
+              await sock.sendMessage(chatId, { text: "🔐 استعمال: `.pair 923001234567`" }, { quoted: msg });
+              continue;
+            }
+            try {
+              const code = await requestRealWhatsAppPairingCode(targetPhone);
+              await sock.sendMessage(
+                chatId,
+                {
+                  text:
+                    code === "ALREADY_CONNECTED"
+                      ? `✅ *+${targetPhone}* پہلے سے منسلک ہے۔`
+                      : `🔐 *Pairing Code* (+${targetPhone}):\n*${code}*`,
+                },
+                { quoted: msg }
+              );
+            } catch (err) {
+              await sock.sendMessage(chatId, { text: `❌ Pairing error: ${err.message}` }, { quoted: msg });
+            }
+            continue;
           }
         }
 
@@ -772,22 +929,52 @@ async function attachSocketEvents(sock, cleanNumber) {
 
         if (result.type === "search_query") {
           const out = await executeSearchOrMusic(result);
-          if (out.audioUrl && typeof sock.sendMessage === "function") {
+          if (out.imageUrl && typeof sock.sendMessage === "function") {
             await sock
               .sendMessage(
                 chatId,
                 {
-                  audio: { url: out.audioUrl },
-                  mimetype: "audio/mpeg",
+                  image: { url: out.imageUrl },
+                  caption: out.text || "",
+                  contextInfo: buildForwardedChannelContext(),
+                },
+                { quoted: msg }
+              )
+              .catch(async () => {
+                if (out.text) {
+                  await sock.sendMessage(chatId, { text: out.text, contextInfo: buildForwardedChannelContext() }, { quoted: msg });
+                }
+              });
+          } else if (out.text && typeof sock.sendMessage === "function") {
+            await sock.sendMessage(chatId, { text: out.text, contextInfo: buildForwardedChannelContext() }, { quoted: msg });
+          }
+
+          if (out.audioBuffer && typeof sock.sendMessage === "function") {
+            await sock
+              .sendMessage(
+                chatId,
+                {
+                  audio: out.audioBuffer,
+                  mimetype: "audio/mp4",
                   ptt: false,
                   contextInfo: buildForwardedChannelContext(),
                 },
                 { quoted: msg }
               )
               .catch(() => {});
-          }
-          if (out.text && typeof sock.sendMessage === "function") {
-            await sock.sendMessage(chatId, { text: out.text, contextInfo: buildForwardedChannelContext() }, { quoted: msg });
+          } else if (out.audioUrl && typeof sock.sendMessage === "function") {
+            await sock
+              .sendMessage(
+                chatId,
+                {
+                  audio: { url: out.audioUrl },
+                  mimetype: "audio/mp4",
+                  ptt: false,
+                  contextInfo: buildForwardedChannelContext(),
+                },
+                { quoted: msg }
+              )
+              .catch(() => {});
           }
           continue;
         }
@@ -972,9 +1159,11 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
       const code = lastDisconnect?.error?.output?.statusCode || lastDisconnect?.error?.statusCode;
       lastConnectionError = lastDisconnect?.error?.message || `Disconnected (code ${code || "unknown"})`;
       if (code !== DisconnectReason?.loggedOut && sock.authState?.creds?.registered) {
-        startOrPairWhatsAppSession(cleanNumber, { wantCode: false }).catch((err) => {
-          lastConnectionError = err.message;
-        });
+        setTimeout(() => {
+          startOrPairWhatsAppSession(cleanNumber, { wantCode: false }).catch((err) => {
+            lastConnectionError = err.message;
+          });
+        }, 2000);
       }
     }
   });
