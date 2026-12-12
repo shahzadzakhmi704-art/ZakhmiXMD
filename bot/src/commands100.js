@@ -28,22 +28,39 @@ const SHAYARI_AUDIOS = [
 ];
 
 function getSearchDirs() {
-  return Array.from(
-    new Set([
-      process.cwd(),
-      path.resolve(process.cwd(), ".."),
-      path.resolve(process.cwd(), "../.."),
-      __dirname,
-      path.resolve(__dirname, ".."),
-      path.resolve(__dirname, "../.."),
-      path.resolve(__dirname, "../../.."),
-    ])
-  );
+  const baseCandidates = [
+    process.cwd(),
+    path.resolve(process.cwd(), ".."),
+    path.resolve(process.cwd(), "../.."),
+    __dirname,
+    path.resolve(__dirname, ".."),
+    path.resolve(__dirname, "../.."),
+    path.resolve(__dirname, "../../.."),
+    "/app",
+  ];
+
+  const expanded = new Set();
+  for (const dir of baseCandidates) {
+    if (!dir) continue;
+    expanded.add(dir);
+    try {
+      if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
+        const children = fs.readdirSync(dir, { withFileTypes: true });
+        for (const child of children) {
+          if (child.isDirectory() && child.name !== "node_modules" && child.name !== ".git") {
+            expanded.add(path.join(dir, child.name));
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  return Array.from(expanded);
 }
 
 function findInDir(dir, targetName) {
   try {
-    if (!dir || !fs.existsSync(dir)) return null;
+    if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return null;
     const exact = path.join(dir, targetName);
     if (fs.existsSync(exact) && fs.statSync(exact).isFile()) return exact;
 
@@ -52,7 +69,7 @@ function findInDir(dir, targetName) {
     const match = files.find((f) => f.toLowerCase() === lowerTarget);
     if (match) {
       const full = path.join(dir, match);
-      if (fs.statSync(full).isFile()) return full;
+      if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
     }
   } catch (_) {}
   return null;
@@ -60,22 +77,27 @@ function findInDir(dir, targetName) {
 
 function findAnyAudio(excludeList = []) {
   const excluded = new Set(excludeList.map((x) => String(x || "").toLowerCase()));
+  const foundFiles = [];
+
   for (const dir of getSearchDirs()) {
     try {
-      if (!dir || !fs.existsSync(dir)) continue;
+      if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
       const entries = fs.readdirSync(dir).filter((name) => {
         const l = name.toLowerCase();
         if (excluded.has(l)) return false;
         return l.endsWith(".opus") || l.endsWith(".mp3") || l.endsWith(".ogg") || l.endsWith(".m4a");
       });
-      if (entries.length) {
-        const picked = entries[Math.floor(Math.random() * entries.length)];
+      for (const picked of entries) {
         const full = path.join(dir, picked);
-        if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+          foundFiles.push(full);
+        }
       }
     } catch (_) {}
   }
-  return null;
+
+  if (!foundFiles.length) return null;
+  return foundFiles[Math.floor(Math.random() * foundFiles.length)];
 }
 
 function loadAudio(fileName, { fallback = false, exclude = [] } = {}) {
@@ -356,7 +378,7 @@ async function execute100Command({
   const socketConnected = Boolean(runtime.socketConnected);
 
   if (cmd === "menu" || cmd === "m" || cmd === "help") {
-    const menuVoice = loadAudio(MENU_AUDIO_FILE, { fallback: false });
+    const menuVoice = loadAudio(MENU_AUDIO_FILE, { fallback: true });
     return {
       handled: true,
       type: "menu",
@@ -413,7 +435,7 @@ async function execute100Command({
   }
 
   if (cmd === "owner") {
-    const ownerVoice = loadAudio(OWNER_AUDIO_FILE, { fallback: false });
+    const ownerVoice = loadAudio(OWNER_AUDIO_FILE, { fallback: true });
     return {
       handled: true,
       type: ownerVoice ? "owner_with_audio" : "text",
