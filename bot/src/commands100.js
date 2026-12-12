@@ -24,105 +24,82 @@ const SHAYARI_AUDIOS = [
   "AUD-20261212-WA0045.opus",
   "AUD-20261212-WA0046.opus",
   "شہزاد_زخمی.MP3",
+  "#U0634#U06c1#U0632#U0627#U062f_#U0632#U062e#U0645#U06cc.MP3",
 ];
 
-function getCandidateDirs() {
+function getSearchDirs() {
   return Array.from(
     new Set([
       process.cwd(),
+      path.resolve(process.cwd(), ".."),
+      path.resolve(process.cwd(), "../.."),
       __dirname,
       path.resolve(__dirname, ".."),
       path.resolve(__dirname, "../.."),
       path.resolve(__dirname, "../../.."),
-      path.join(process.cwd(), "bot"),
-      path.join(process.cwd(), "bot", "media", "shayari_audio"),
-      path.join(process.cwd(), "media", "shayari_audio"),
-      path.join(__dirname, "media", "shayari_audio"),
     ])
   );
 }
 
-function findFileCaseInsensitive(dirPath, targetName) {
+function findInDir(dir, targetName) {
   try {
-    if (!dirPath || !fs.existsSync(dirPath)) return null;
-    const direct = path.join(dirPath, targetName);
-    if (fs.existsSync(direct) && fs.statSync(direct).isFile()) {
-      return direct;
-    }
+    if (!dir || !fs.existsSync(dir)) return null;
+    const exact = path.join(dir, targetName);
+    if (fs.existsSync(exact) && fs.statSync(exact).isFile()) return exact;
+
     const lowerTarget = String(targetName || "").toLowerCase();
-    const entries = fs.readdirSync(dirPath);
-    const matched = entries.find((name) => name.toLowerCase() === lowerTarget);
-    if (matched) {
-      const candidate = path.join(dirPath, matched);
-      if (fs.statSync(candidate).isFile()) return candidate;
+    const files = fs.readdirSync(dir);
+    const match = files.find((f) => f.toLowerCase() === lowerTarget);
+    if (match) {
+      const full = path.join(dir, match);
+      if (fs.statSync(full).isFile()) return full;
     }
-  } catch (_) {
-    // ignore read errors
-  }
+  } catch (_) {}
   return null;
 }
 
-function findAnyAudioFallback(excludeNames = []) {
-  const blocked = new Set(excludeNames.map((n) => String(n || "").toLowerCase()));
-  const dirs = getCandidateDirs();
-  for (const dir of dirs) {
+function findAnyAudio(excludeList = []) {
+  const excluded = new Set(excludeList.map((x) => String(x || "").toLowerCase()));
+  for (const dir of getSearchDirs()) {
     try {
       if (!dir || !fs.existsSync(dir)) continue;
-      const entries = fs.readdirSync(dir);
-      const audioFiles = entries.filter((name) => {
-        const lower = name.toLowerCase();
-        if (blocked.has(lower)) return false;
-        return (
-          lower.endsWith(".opus") ||
-          lower.endsWith(".mp3") ||
-          lower.endsWith(".ogg") ||
-          lower.endsWith(".m4a") ||
-          lower.endsWith(".wav")
-        );
+      const entries = fs.readdirSync(dir).filter((name) => {
+        const l = name.toLowerCase();
+        if (excluded.has(l)) return false;
+        return l.endsWith(".opus") || l.endsWith(".mp3") || l.endsWith(".ogg") || l.endsWith(".m4a");
       });
-      if (audioFiles.length) {
-        const chosen = audioFiles[Math.floor(Math.random() * audioFiles.length)];
-        const full = path.join(dir, chosen);
-        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-          return full;
-        }
+      if (entries.length) {
+        const picked = entries[Math.floor(Math.random() * entries.length)];
+        const full = path.join(dir, picked);
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
       }
-    } catch (_) {
-      // ignore read errors
-    }
+    } catch (_) {}
   }
   return null;
 }
 
-function resolveAudioPath(fileName, { allowFallback = false, excludeNames = [] } = {}) {
+function loadAudio(fileName, { fallback = false, exclude = [] } = {}) {
+  let fullPath = null;
   const cleanName = String(fileName || "").trim();
-  const dirs = getCandidateDirs();
 
   if (cleanName) {
-    for (const dir of dirs) {
-      const found = findFileCaseInsensitive(dir, cleanName);
-      if (found) return found;
+    for (const dir of getSearchDirs()) {
+      fullPath = findInDir(dir, cleanName);
+      if (fullPath) break;
     }
   }
 
-  if (allowFallback) {
-    return findAnyAudioFallback(excludeNames);
+  if (!fullPath && fallback) {
+    fullPath = findAnyAudio(exclude);
   }
 
-  return null;
-}
+  if (!fullPath) return null;
 
-function getAudioPayload(fileName, opts = {}) {
-  const resolved = resolveAudioPath(fileName, opts);
-  if (!resolved) return null;
-
-  const isMp3 = resolved.toLowerCase().endsWith(".mp3");
-  const mimetype = isMp3 ? "audio/mpeg" : "audio/ogg; codecs=opus";
+  const isMp3 = fullPath.toLowerCase().endsWith(".mp3");
   return {
-    filePath: resolved,
-    fileName: path.basename(resolved),
-    audio: fs.readFileSync(resolved),
-    mimetype,
+    fileName: path.basename(fullPath),
+    audio: fs.readFileSync(fullPath),
+    mimetype: isMp3 ? "audio/mpeg" : "audio/ogg; codecs=opus",
     ptt: true,
   };
 }
@@ -319,17 +296,17 @@ function buildMenuText({
 }
 
 function checkPermission({ command, isOwner, isAdmin, senderNum, state }) {
-  if (state.blockedUsers.includes(senderNum) && !isOwner) {
-    return { allowed: false, reason: "🚫 You are blocked from using this bot." };
+  if (state.mode === "PRIVATE" && !isOwner) {
+    return { allowed: false, silent: true };
   }
-  if (state.mode === "PRIVATE" && !isOwner && !state.allowedUsers.includes(senderNum)) {
-    return { allowed: false, reason: "🔐 Bot is currently in PRIVATE mode. Only the owner can run commands." };
+  if (state.blockedUsers.includes(senderNum) && !isOwner) {
+    return { allowed: false, silent: true };
   }
   if (OWNER_ONLY_COMMANDS.has(command) && !isOwner) {
-    return { allowed: false, reason: `👑 Command \`${command}\` is restricted to the bot owner.` };
+    return { allowed: false, silent: true };
   }
   if (GROUP_ADMIN_COMMANDS.has(command) && !isOwner && !isAdmin) {
-    return { allowed: false, reason: `🛡️ Command \`${command}\` requires group admin or owner privileges.` };
+    return { allowed: false, silent: false, reason: `🛡️ Command \`${command}\` requires group admin or owner privileges.` };
   }
   return { allowed: true };
 }
@@ -360,6 +337,9 @@ async function execute100Command({
   const state = store.getState();
   const perm = checkPermission({ command: cmd, isOwner, isAdmin, senderNum, state });
   if (!perm.allowed) {
+    if (perm.silent) {
+      return { handled: true, type: "silent" };
+    }
     return { handled: true, type: "text", to: chatId, text: perm.reason };
   }
 
@@ -375,9 +355,8 @@ async function execute100Command({
     : 0;
   const socketConnected = Boolean(runtime.socketConnected);
 
-  // 1-10 MAIN & STATUS
   if (cmd === "menu" || cmd === "m" || cmd === "help") {
-    const menuAudio = getAudioPayload(MENU_AUDIO_FILE, { allowFallback: false });
+    const menuVoice = loadAudio(MENU_AUDIO_FILE, { fallback: false });
     return {
       handled: true,
       type: "menu",
@@ -391,14 +370,7 @@ async function execute100Command({
         connectedSessions,
         socketConnected,
       }),
-      ...(menuAudio
-        ? {
-            audio: menuAudio.audio,
-            mimetype: menuAudio.mimetype,
-            ptt: menuAudio.ptt,
-            fileName: menuAudio.fileName,
-          }
-        : {}),
+      ...(menuVoice || {}),
     };
   }
 
@@ -441,48 +413,38 @@ async function execute100Command({
   }
 
   if (cmd === "owner") {
-    const ownerAudio = getAudioPayload(OWNER_AUDIO_FILE, { allowFallback: false });
-    const ownerText = [
-      `👑 *OWNER DETAILS*`,
-      `• *Owner Name:* ${ownerName}`,
-      `• *Owner Number:* ${ownerNumber}`,
-      `• *Bot Name:* ${botName}`,
-    ].join("\n");
-
+    const ownerVoice = loadAudio(OWNER_AUDIO_FILE, { fallback: false });
     return {
       handled: true,
-      type: ownerAudio ? "owner_with_audio" : "text",
+      type: ownerVoice ? "owner_with_audio" : "text",
       to: chatId,
-      text: ownerText,
+      text: [
+        `👑 *OWNER DETAILS*`,
+        `• *Owner Name:* ${ownerName}`,
+        `• *Owner Number:* ${ownerNumber}`,
+        `• *Bot Name:* ${botName}`,
+      ].join("\n"),
       ownerName,
       ownerNumber,
-      ...(ownerAudio
-        ? {
-            audio: ownerAudio.audio,
-            mimetype: ownerAudio.mimetype,
-            ptt: ownerAudio.ptt,
-            fileName: ownerAudio.fileName,
-          }
-        : {}),
+      ...(ownerVoice || {}),
     };
   }
 
-  // 11-20 ACCOUNT & PROFILE
   if (cmd === "me") {
-    const pickedFile = SHAYARI_AUDIOS.length
+    const chosen = SHAYARI_AUDIOS.length
       ? SHAYARI_AUDIOS[Math.floor(Math.random() * SHAYARI_AUDIOS.length)]
       : "";
-    const audioPayload = getAudioPayload(pickedFile, {
-      allowFallback: true,
-      excludeNames: [MENU_AUDIO_FILE, OWNER_AUDIO_FILE],
+    const voice = loadAudio(chosen, {
+      fallback: true,
+      exclude: [MENU_AUDIO_FILE, OWNER_AUDIO_FILE],
     });
 
-    if (!audioPayload) {
+    if (!voice) {
       return {
         handled: true,
         type: "text",
         to: chatId,
-        text: `⚠️ Audio file not found: \`${pickedFile}\``,
+        text: `⚠️ Audio file not found: \`${chosen}\``,
       };
     }
 
@@ -490,10 +452,7 @@ async function execute100Command({
       handled: true,
       type: "audio",
       to: chatId,
-      fileName: audioPayload.fileName,
-      audio: audioPayload.audio,
-      mimetype: audioPayload.mimetype,
-      ptt: audioPayload.ptt,
+      ...voice,
       mentions: senderId ? [senderId] : [],
     };
   }
@@ -589,7 +548,6 @@ async function execute100Command({
     };
   }
 
-  // 21-30 GROUP MANAGEMENT
   if (["tagall", "hidetag", "tagadmins", "admins", "members", "groupinfo", "grouplink", "revoke", "setname", "setdesc"].includes(cmd)) {
     if (!isGroup) {
       return { handled: true, type: "text", to: chatId, text: "⚠️ This command only works inside a WhatsApp group." };
@@ -689,7 +647,6 @@ async function execute100Command({
     }
   }
 
-  // 31-40 ADMIN TOOLS
   if (["kick", "add", "promote", "demote", "warn", "warnings", "resetwarn", "mute", "unmute", "delete"].includes(cmd)) {
     if (cmd === "warnings") {
       const chatWarns = state.warnings[chatId] || {};
@@ -767,7 +724,6 @@ async function execute100Command({
     }
   }
 
-  // 41-50 SECURITY & MODERATION
   const securityToggleMap = {
     antilink: "antilink",
     antibadword: "antibadword",
@@ -814,7 +770,6 @@ async function execute100Command({
     return { handled: true, type: "text", to: chatId, text: `✅ Allowed link pattern added: \`${p}\`` };
   }
 
-  // 51-60 AUTOMATIC FEATURES
   const autoToggleMap = {
     welcome: "welcome",
     goodbye: "goodbye",
@@ -837,7 +792,6 @@ async function execute100Command({
     return { handled: true, type: "text", to: chatId, text: `🤖 *${cmd}* is now *${val ? "ON" : "OFF"}*.` };
   }
 
-  // 61-70 STICKER & MEDIA
   if (["s", "sticker", "as", "toimg", "tomp4", "tomp3", "take", "crop", "resize", "blur"].includes(cmd)) {
     if (!hasMedia && !quotedMsg?.message) {
       return {
@@ -860,7 +814,6 @@ async function execute100Command({
     };
   }
 
-  // 71-80 MUSIC & SEARCH
   if (["play", "song", "music", "ytsearch", "lyrics", "weather", "translate", "wiki", "define", "news"].includes(cmd)) {
     if (!rawArgs) {
       return { handled: true, type: "text", to: chatId, text: `🔎 Usage: \`${prefix}${cmd} <query>\`` };
@@ -876,7 +829,6 @@ async function execute100Command({
     };
   }
 
-  // 81-90 OWNER SETTINGS
   if (cmd === "public") {
     store.setMode("PUBLIC");
     return { handled: true, type: "text", to: chatId, text: "🌐 Bot switched to *PUBLIC* mode." };
@@ -941,7 +893,6 @@ async function execute100Command({
     return { handled: true, type: "text", to: chatId, text: `👤 Owner name updated to *${o}*.` };
   }
 
-  // 91-100 UTILITIES
   if (cmd === "calc") {
     if (!rawArgs) return { handled: true, type: "text", to: chatId, text: `🧮 Usage: \`${prefix}calc 25 * 4 + 10\`` };
     try {
