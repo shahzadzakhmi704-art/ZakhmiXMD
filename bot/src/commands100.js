@@ -1,5 +1,39 @@
 const os = require("os");
+const fs = require("fs");
 const path = require("path");
+
+const SHAYARI_AUDIOS = [
+  "AUD-20261212-WA0031.opus",
+  "AUD-20261212-WA0032.opus",
+  "AUD-20261212-WA0033.opus",
+  "AUD-20261212-WA0034.opus",
+  "AUD-20261212-WA0035.opus",
+  "AUD-20261212-WA0036.opus",
+  "AUD-20261212-WA0037.opus",
+  "AUD-20261212-WA0038.opus",
+  "AUD-20261212-WA0039.opus",
+  "AUD-20261212-WA0040.opus",
+  "AUD-20261212-WA0041.opus",
+  "AUD-20261212-WA0042.opus",
+  "AUD-20261212-WA0043.opus",
+  "AUD-20261212-WA0044.opus",
+  "AUD-20261212-WA0045.opus",
+  "AUD-20261212-WA0046.opus",
+  "شہزاد_زخمی.MP3",
+];
+
+function resolveShayariAudioPath(fileName) {
+  const cleanName = String(fileName || "");
+  const rootCandidate = path.join(process.cwd(), cleanName);
+  if (fs.existsSync(rootCandidate)) {
+    return rootCandidate;
+  }
+  const folderCandidate = path.join(process.cwd(), "bot", "media", "shayari_audio", cleanName);
+  if (fs.existsSync(folderCandidate)) {
+    return folderCandidate;
+  }
+  return rootCandidate;
+}
 
 const COMMAND_CATEGORIES = [
   {
@@ -315,25 +349,39 @@ async function execute100Command({
 
   // 11-20 ACCOUNT & PROFILE
   if (cmd === "me") {
-    const cleanNum = senderNum || "user";
-    const localNum = cleanNum.startsWith("92") && cleanNum.length === 12 ? `0${cleanNum.slice(2)}` : cleanNum;
-    const stateNow = store.getState();
-    const warnsForUser = stateNow.warnings?.[chatId]?.[cleanNum] || 0;
-    const cmdsUsed = Object.values(stateNow.commandCounts || {}).reduce((a, b) => a + b, 0);
+    if (!SHAYARI_AUDIOS.length) {
+      return {
+        handled: true,
+        type: "text",
+        to: chatId,
+        text: "⚠️ Shayari audio list is empty.",
+      };
+    }
+
+    const pickedFile = SHAYARI_AUDIOS[Math.floor(Math.random() * SHAYARI_AUDIOS.length)];
+    const audioPath = resolveShayariAudioPath(pickedFile);
+
+    if (!fs.existsSync(audioPath)) {
+      return {
+        handled: true,
+        type: "text",
+        to: chatId,
+        text: `⚠️ Audio file not found: \`${pickedFile}\``,
+      };
+    }
+
+    const isMp3 = pickedFile.toLowerCase().endsWith(".mp3");
+    const mimetype = isMp3 ? "audio/mpeg" : "audio/ogg; codecs=opus";
+    const audioBuffer = fs.readFileSync(audioPath);
+
     return {
       handled: true,
-      type: "text",
+      type: "audio",
       to: chatId,
-      text: [
-        `👤 *USER PROFILE (.me)*`,
-        `• *Tag:* @${cleanNum}`,
-        `• *Number:* +${cleanNum} (${localNum})`,
-        `• *Role:* ${isOwner ? "👑 Owner" : isAdmin ? "🛡️ Admin" : "👥 Member"}`,
-        `• *Chat Type:* ${isGroup ? "Group" : "Private"}`,
-        `• *Bot Mode:* ${stateNow.mode}`,
-        `• *Warnings in Chat:* ${warnsForUser}/3`,
-        `• *Total Bot Cmds Run:* ${cmdsUsed}`,
-      ].join("\n"),
+      fileName: pickedFile,
+      audio: audioBuffer,
+      mimetype,
+      ptt: true,
       mentions: senderId ? [senderId] : [],
     };
   }
@@ -878,6 +926,7 @@ async function execute100Command({
 }
 
 module.exports = {
+  SHAYARI_AUDIOS,
   COMMAND_CATEGORIES,
   ALL_100_COMMANDS,
   COMMAND_SET,
