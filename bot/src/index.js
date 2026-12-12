@@ -34,11 +34,8 @@ const MEDIA_FOLDER = path.join(process.cwd(), "bot/media");
 fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
 fs.mkdirSync(TEMP_ROOT, { recursive: true });
 
-// 109 اور 110 والی آڈیو فائلیں
 const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
 const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
-
-// .me اور .mail پر ایک ہی مقررہ آڈیو فائل
 const ME_AUDIO = "AUD-20261212-WA0093.opus";
 const SINGLE_MAIL_AUDIO = "AUD-20261212-WA0093.opus";
 
@@ -65,7 +62,6 @@ const COMMAND_REACTIONS = {
   react: "⚡",
 };
 
-// آٹو ریپیئر: غیر متوقع ایررز پر پورا پراسیس گرنے سے بچائیں
 process.on("uncaughtException", (err) => {
   lastConnectionError = `UncaughtException: ${err?.message || String(err)}`;
   console.error("[ShahzadXMD AutoRepair] uncaughtException:", lastConnectionError);
@@ -803,7 +799,6 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
         }
 
-        // اینٹی لنک (1 وارننگ، دوسری بار کک)
         if (isGroup && antiLinkEnabled && !isAdmin && !isOwner && trimmedText) {
           const hasLink = /(https?:\/\/|www\.|chat\.whatsapp\.com\/|t\.me\/|tiktok\.com\/|youtube\.com\/|youtu\.be\/)/i.test(
             trimmedText
@@ -1341,7 +1336,7 @@ function createWebServer() {
       width: 100%;
       max-width: 430px;
       background: #11182e;
-      border: 1px solid rgba(56, 189, 248, 0.25);
+      border: 1px solid rgba(56, 189, 248, 0.28);
       border-radius: 20px;
       padding: 26px;
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
@@ -1350,7 +1345,7 @@ function createWebServer() {
       display: inline-block;
       padding: 4px 10px;
       border-radius: 999px;
-      background: rgba(37, 99, 235, 0.22);
+      background: rgba(37, 99, 235, 0.24);
       border: 1px solid rgba(56, 189, 248, 0.35);
       color: #7dd3fc;
       font-size: 11px;
@@ -1363,7 +1358,7 @@ function createWebServer() {
       width: 100%;
       padding: 13px 15px;
       border-radius: 12px;
-      border: 1px solid rgba(148, 163, 184, 0.28);
+      border: 1px solid rgba(148, 163, 184, 0.32);
       background: #090e1c;
       color: #fff;
       font-size: 15px;
@@ -1382,12 +1377,13 @@ function createWebServer() {
       font-size: 15px;
       cursor: pointer;
     }
+    .btn-primary:disabled { opacity: 0.65; cursor: not-allowed; }
     .result {
       margin-top: 18px;
       padding: 14px;
       border-radius: 12px;
       background: #090e1c;
-      border: 1px solid rgba(56, 189, 248, 0.22);
+      border: 1px solid rgba(56, 189, 248, 0.25);
       font-size: 14px;
     }
     .code-row {
@@ -1406,14 +1402,15 @@ function createWebServer() {
     .btn-copy {
       padding: 9px 14px;
       border-radius: 10px;
-      border: 1px solid rgba(56, 189, 248, 0.45);
-      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      background: rgba(56, 189, 248, 0.16);
       color: #e0f2fe;
       font-weight: bold;
       font-size: 13px;
       cursor: pointer;
       white-space: nowrap;
     }
+    .err { color: #fca5a5; }
   </style>
 </head>
 <body>
@@ -1421,57 +1418,82 @@ function createWebServer() {
     <div class="badge">⚡ SHAHZAD XMD • PAIR PORTAL</div>
     <h1>Shahzad Zakhmi 007</h1>
     <p>Enter WhatsApp number with country code (e.g. 923001234567)</p>
-    <input id="phone" type="tel" placeholder="923001234567" />
-    <button id="btn" class="btn-primary" onclick="pairNow()">Generate Pairing Code</button>
+    <input id="phone" type="tel" autocomplete="off" placeholder="923001234567" />
+    <button id="btn" type="button" class="btn-primary" onclick="pairNow()">Generate Pairing Code</button>
     <div id="out" class="result" style="display:none;"></div>
   </div>
   <script>
-    async function copyCode(codeText) {
-      try {
-        await navigator.clipboard.writeText(codeText);
+    function copyCodeValue(codeText) {
+      if (!codeText) return;
+      const done = () => {
         const copyBtn = document.getElementById("copyBtn");
         if (copyBtn) copyBtn.textContent = "Copied ✓";
-      } catch {
-        const temp = document.createElement("textarea");
-        temp.value = codeText;
-        document.body.appendChild(temp);
-        temp.select();
-        document.execCommand("copy");
-        document.body.removeChild(temp);
-        const copyBtn = document.getElementById("copyBtn");
-        if (copyBtn) copyBtn.textContent = "Copied ✓";
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(codeText).then(done).catch(() => {
+          fallbackCopy(codeText);
+          done();
+        });
+      } else {
+        fallbackCopy(codeText);
+        done();
       }
     }
 
+    function fallbackCopy(text) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      try { document.execCommand("copy"); } catch {}
+      document.body.removeChild(ta);
+    }
+
     async function pairNow() {
-      const phone = document.getElementById("phone").value.trim();
+      const phoneEl = document.getElementById("phone");
+      const phone = (phoneEl && phoneEl.value ? phoneEl.value : "").trim();
       const out = document.getElementById("out");
       const btn = document.getElementById("btn");
       out.style.display = "block";
       out.innerHTML = "Requesting pairing code...";
       btn.disabled = true;
+
       try {
         const res = await fetch("/api/pair", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ phone, phoneNumber: phone })
         });
-        const data = await res.json();
+        const rawText = await res.text();
+        let data = {};
+        try { data = JSON.parse(rawText); } catch { data = { success: false, message: rawText || "Invalid response" }; }
+
         if (!res.ok || !data.success) {
-          out.innerHTML = "Error: " + (data.message || data.error || "Failed");
+          out.innerHTML = "<span class='err'>Error: " + (data.message || data.error || "Failed") + "</span>";
         } else if (data.alreadyLinked) {
           out.innerHTML = "Status: Already connected ✓";
         } else {
-          const codeVal = String(data.code || data.pairingCode || "");
-          out.innerHTML =
-            "<div>Pairing Code:</div>" +
-            "<div class='code-row'>" +
-              "<span class='code'>" + codeVal + "</span>" +
-              "<button id='copyBtn' class='btn-copy' onclick='copyCode(\"" + codeVal + "\")'>Copy Code</button>" +
-            "</div>";
+          const codeVal = String(data.code || data.pairingCode || "").trim();
+          if (!codeVal) {
+            out.innerHTML = "<span class='err'>Error: Empty pairing code returned.</span>";
+          } else {
+            out.innerHTML =
+              "<div>Pairing Code:</div>" +
+              "<div class='code-row'>" +
+                "<span id='codeText' class='code'></span>" +
+                "<button id='copyBtn' type='button' class='btn-copy'>Copy Code</button>" +
+              "</div>";
+            const codeSpan = document.getElementById("codeText");
+            const copyBtn = document.getElementById("copyBtn");
+            if (codeSpan) codeSpan.textContent = codeVal;
+            if (copyBtn) copyBtn.onclick = function () { copyCodeValue(codeVal); };
+          }
         }
       } catch (e) {
-        out.innerHTML = "Network error: " + e.message;
+        out.innerHTML = "<span class='err'>Network error: " + (e && e.message ? e.message : "Failed") + "</span>";
       } finally {
         btn.disabled = false;
       }
