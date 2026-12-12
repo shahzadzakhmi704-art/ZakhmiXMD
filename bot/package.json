@@ -1,18 +1,19 @@
 {
-  "name": "shahzad-zakhmi-007-bot",
-  "version": "0.7.1",
-  "description": "Shahzad Zakhmi 007 — Ultimate MD Bot Backend",
+  "name": "zakhmixmd",
+  "version": "1.0.0",
+  "description": "Shahzad Zakhmi 007 WhatsApp MD Bot",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "dev": "node --watch src/index.js"
+    "test": "node --test"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "^6.7.16",
+    "@whiskeysockets/baileys": "^6.7.18",
     "cors": "^2.8.5",
-    "dotenv": "^16.4.7",
-    "express": "^4.21.0",
-    "pg": "^8.13.1",
-    "redis": "^4.7.0"
+    "express": "^4.21.2",
+    "fluent-ffmpeg": "^2.1.3",
+    "jimp": "^0.22.12",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4"
   }
 }
