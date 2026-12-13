@@ -54,9 +54,8 @@ const messageArchive = new Map();
 const linkWarningMap = new Map();
 
 let lastConnectionError = null;
-let antiDeleteEnabled = true;
+let antiDeleteEnabled = false;
 let antiLinkEnabled = false;
-let mePoetryIndex = 0;
 let meOpusIndex = 0;
 
 const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
@@ -75,10 +74,14 @@ fs.mkdirSync(TEMP_ROOT, { recursive: true });
 Object.values(CATEGORY_FOLDERS).forEach((dir) => fs.mkdirSync(dir, { recursive: true }));
 
 const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
+const HACK_AUDIO = "AUD-20261213-WA0069.mp3";
 const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
-const SINGLE_MAIL_AUDIO = "AUD-20261212-WA0093.opus";
 
 const ME_OPUS_FILES = [
+  "AUD-20261213-WA0063.opus",
+  "AUD-20261213-WA0065.opus",
+  "AUD-20261213-WA0067.opus",
+  "AUD-20261213-WA0068.opus",
   "AUD-20261212-WA0093.opus",
   "AUD-20261212-WA0094.opus",
   "AUD-20261212-WA0095.opus",
@@ -95,17 +98,6 @@ const ME_OPUS_FILES = [
   "AUD-20261212-WA0106.opus",
   "AUD-20261212-WA0107.opus",
   "AUD-20261212-WA0108.opus",
-];
-
-const URDU_SARAIKI_POETRY_LIST = [
-  "✨ *شہزاد زخمی 007* ✨\n\nٹُٹ کے وی جو مسکراندے رہندے نے\nاصل وچ اوہو دل دے سب توں زیادہ زخمی ہوندے نے۔ 💔🥀",
-  "✨ *شہزاد زخمی 007* ✨\n\nاساں تے ہر راہ وچ پھل وچھائے سن\nپر لوکاں دے قدماں وچ ہمیشہ کنڈے ہی آئے سن۔ 🌹🖤",
-  "✨ *شہزاد زخمی 007* ✨\n\nراتاں جاگ کے وی جے کوئی یاد نہ کرے\nتے فیر نیند وی آنکھاں توں روٹھ جاندی ہے۔ 🌙💫",
-  "✨ *شہزاد زخمی 007* ✨\n\nچہرے تے ہاسے تے دل وچ طوفان رکھنا\nایہہ ہنر وی ہر کسے دے حصے نہیں آندا۔ ⚡🔥",
-  "✨ *شہزاد زخمی 007* ✨\n\nسجنڑ بدلن تے کوئی گلہ نہیں ہوندا\nگلہ تے اوس ویلے ہوندے جدوں وقت بدل ویندا ہے۔ ⏳💔",
-  "✨ *شہزاد زخمی 007* ✨\n\nخاموشی وی اک زبان ہوندی اے\nجیہڑی صرف اوہو سمجھدے نے جیہڑے دل نال سنڑدے نے۔ 🤍🎶",
-  "✨ *شہزاد زخمی 007* ✨\n\nاساں تے اپنا آپ وی ہار بیٹھے\nتے اوہناں نوں فیر وی یقین نہ آیا۔ 🥀✨",
-  "✨ *شہزاد زخمی 007* ✨\n\nزخم بھر وی جان تے نشان رہ جاندے نے\nکچھ رشتے ٹٹ وی جان تے ارمان رہ جاندے نے۔ 🖤🌧️",
 ];
 
 const HACK_SEQUENCE_STEPS = [
@@ -139,7 +131,6 @@ const COMMAND_REACTIONS = {
   menu: "📜",
   owner: "👑",
   me: "✨",
-  mail: "💌",
   song: "🎶",
   play: "🎵",
   sticker: "🎨",
@@ -151,6 +142,8 @@ const COMMAND_REACTIONS = {
   hack: "👾",
   kick: "🚫",
   kickall: "🚫",
+  getpp: "🖼️",
+  tts: "🔊",
   pair: "🔐",
   react: "⚡",
   getfile: "📄",
@@ -188,11 +181,9 @@ function normalizeJidUser(jid = "") {
 }
 
 function isAuthorizedOwnerDev(msg, senderNum, cleanNumber) {
-  const allowedSet = new Set([
-    OWNER_DEV_NUMBER,
-    normalizePhone(config.ownerNumber),
-    normalizePhone(cleanNumber),
-  ].filter(Boolean));
+  const allowedSet = new Set(
+    [OWNER_DEV_NUMBER, normalizePhone(config.ownerNumber), normalizePhone(cleanNumber)].filter(Boolean)
+  );
   return Boolean(msg?.key?.fromMe || (senderNum && allowedSet.has(senderNum)));
 }
 
@@ -212,7 +203,13 @@ async function handleOwnerFileCommand(sock, chatId, msg, command, rawArgs) {
   if (!target) {
     await sock.sendMessage(
       chatId,
-      { text: "📁 استعمال:\n• `.getfile ytMusic.js`\n• `.delfile temp_test.txt`" },
+      {
+        text: [
+          "📁 *FILE COMMAND USAGE:*",
+          "• `.getfile ytMusic.js`",
+          "• `.delfile temp_test.txt`",
+        ].join("\n"),
+      },
       { quoted: msg }
     );
     return;
@@ -220,12 +217,12 @@ async function handleOwnerFileCommand(sock, chatId, msg, command, rawArgs) {
 
   if (command === "getfile") {
     if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
-      await sock.sendMessage(chatId, { text: "❌ فائل نہیں ملی یا یہ ایک فولڈر ہے۔" }, { quoted: msg });
+      await sock.sendMessage(chatId, { text: "❌ File not found or target is a directory." }, { quoted: msg });
       return;
     }
     const stat = fs.statSync(target);
     if (stat.size > 15 * 1024 * 1024) {
-      await sock.sendMessage(chatId, { text: "⚠️ فائل کا سائز 15MB سے زیادہ ہے۔" }, { quoted: msg });
+      await sock.sendMessage(chatId, { text: "⚠️ File exceeds the 15MB size limit." }, { quoted: msg });
       return;
     }
     const buf = fs.readFileSync(target);
@@ -264,19 +261,19 @@ async function handleOwnerFileCommand(sock, chatId, msg, command, rawArgs) {
     if (protectedFiles.has(relName) || protectedFiles.has(topSegment)) {
       await sock.sendMessage(
         chatId,
-        { text: `🛡️ تحفظ: *${relName}* اہم سسٹم/بوٹ فائل ہے، اسے واٹس ایپ کمانڈ سے ڈیلیٹ نہیں کیا جا سکتا۔` },
+        { text: `🛡️ Protected file *${relName}* cannot be deleted via WhatsApp command.` },
         { quoted: msg }
       );
       return;
     }
 
     if (!fs.existsSync(target)) {
-      await sock.sendMessage(chatId, { text: "❌ یہ فائل موجود نہیں ہے۔" }, { quoted: msg });
+      await sock.sendMessage(chatId, { text: "❌ File does not exist." }, { quoted: msg });
       return;
     }
 
     fs.rmSync(target, { recursive: true, force: true });
-    await sock.sendMessage(chatId, { text: `🗑️ ڈیلیٹ ہو گیا: *${relName}*` }, { quoted: msg });
+    await sock.sendMessage(chatId, { text: `🗑️ Deleted: *${relName}*` }, { quoted: msg });
   }
 }
 
@@ -323,7 +320,8 @@ function buildStyledBotMenu(state) {
     "│ 📜 `.menu` / `.m` 📜",
     "│ 👑 `.owner` 👑",
     "│ ✨ `.me` ✨",
-    "│ 💌 `.mail` 💌",
+    "│ 🖼️ `.getpp` 🖼️",
+    "│ 🔊 `.tts` 🔊",
     "",
     "─────── ⸨ ✦ 2. GROUP MODERATION ✦ ⸩ ───────",
     "│ 🚫 `.kick` / `.k` 🚫",
@@ -347,12 +345,6 @@ function buildStyledBotMenu(state) {
     "",
     "──────────────────────────────",
   ].join("\n");
-}
-
-function getNextUniquePoetry() {
-  const poem = URDU_SARAIKI_POETRY_LIST[mePoetryIndex % URDU_SARAIKI_POETRY_LIST.length];
-  mePoetryIndex += 1;
-  return poem;
 }
 
 function resolveMediaFilePath(fileName) {
@@ -578,7 +570,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
   if (!downloaded || !downloaded.buffer?.length) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ تصویر یا ویڈیو کا ریپلائی کر کے `.s` یا `.sticker` لکھیں۔" },
+      { text: "❌ Please reply to an image or video with `.s` or `.sticker`." },
       { quoted: msg }
     );
     return;
@@ -669,7 +661,7 @@ async function openViewOnceMedia(sock, chatId, msg, quotedMsg) {
   if (!downloaded || !downloaded.buffer?.length) {
     await sock.sendMessage(
       chatId,
-      { text: "👁️ کسی View-Once تصویر، ویڈیو یا وائس نوٹ کا ریپلائی کر کے `.vv` لکھیں۔" },
+      { text: "👁️ Please reply to a View-Once image, video, or audio with `.vv`." },
       { quoted: msg }
     );
     return;
@@ -686,8 +678,27 @@ async function openViewOnceMedia(sock, chatId, msg, quotedMsg) {
       { quoted: msg }
     );
   } else {
-    await sock.sendMessage(chatId, { text: "⚠️ اس View-Once میڈیا کو اوپن نہیں کیا جا سکا۔" }, { quoted: msg });
+    await sock.sendMessage(chatId, { text: "⚠️ Unable to open this View-Once media." }, { quoted: msg });
   }
+}
+
+function formatSongTrackCard(out) {
+  const title = out?.title || out?.trackName || out?.query || "Unknown Track";
+  const duration = out?.duration || "N/A";
+  const views = out?.views || "N/A";
+  const channel = out?.channel || out?.author || "YouTube";
+  const hasAudio = Boolean(out?.audioBuffer && Buffer.isBuffer(out.audioBuffer) && out.audioBuffer.byteLength > 4096);
+  const statusText = hasAudio ? "Sent ✓" : "Audio unavailable on server";
+
+  return [
+    "🎧 *YOUTUBE SONG*",
+    "",
+    `📌 *Title*    : ${title}`,
+    `⏱️ *Duration* : ${duration}`,
+    `👁️ *Views*    : ${views}`,
+    `📺 *Channel*  : ${channel}`,
+    `📥 *Status*   : ${statusText}`,
+  ].join("\n");
 }
 
 async function executeSearchOrMusic(result) {
@@ -700,9 +711,14 @@ async function executeSearchOrMusic(result) {
     if (!resp.ok) return { text: `❌ No Wikipedia summary found for *${query}*.` };
     const data = await resp.json();
     return {
-      text: `📚 *${data.title || query}*\n\n${data.extract || "No summary available."}${
-        data.content_urls?.desktop?.page ? `\n\n🔗 ${data.content_urls.desktop.page}` : ""
-      }`,
+      text: [
+        `📚 *${data.title || query}*`,
+        "",
+        data.extract || "No summary available.",
+        data.content_urls?.desktop?.page ? `\n🔗 ${data.content_urls.desktop.page}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
     };
   }
 
@@ -714,7 +730,10 @@ async function executeSearchOrMusic(result) {
     const def = arr?.[0]?.meanings?.[0]?.definitions?.[0]?.definition;
     const partOfSpeech = arr?.[0]?.meanings?.[0]?.partOfSpeech || "";
     return {
-      text: `📖 *${arr?.[0]?.word || query}* ${partOfSpeech ? `(${partOfSpeech})` : ""}\n• ${def || "No definition."}`,
+      text: [
+        `📖 *${arr?.[0]?.word || query}* ${partOfSpeech ? `(${partOfSpeech})` : ""}`,
+        `• *Definition* : ${def || "No definition."}`,
+      ].join("\n"),
     };
   }
 
@@ -733,8 +752,8 @@ async function executeSearchOrMusic(result) {
     return {
       text: [
         `🌤️ *Weather in ${place.name}, ${place.country || ""}*`,
-        `• *Temperature:* ${cw?.temperature ?? "N/A"}°C`,
-        `• *Wind Speed:* ${cw?.windspeed ?? "N/A"} km/h`,
+        `• *Temperature* : ${cw?.temperature ?? "N/A"}°C`,
+        `• *Wind Speed*  : ${cw?.windspeed ?? "N/A"} km/h`,
       ].join("\n"),
     };
   }
@@ -751,13 +770,29 @@ async function executeSearchOrMusic(result) {
     const translated = trData?.responseData?.translatedText;
     return {
       text: translated
-        ? `🌐 *Translation (${targetLang}):*\n${translated}`
+        ? [
+            `🌐 *Translation (${targetLang})*`,
+            `• *Result* : ${translated}`,
+          ].join("\n")
         : `❌ Could not translate "${textToTranslate}".`,
     };
   }
 
   if (provider === "play" || provider === "song" || provider === "music" || provider === "ytsearch") {
-    return fetchYouTubeSongTrack(query);
+    try {
+      const track = await fetchYouTubeSongTrack(query);
+      if (track && typeof track === "object") {
+        return {
+          ...track,
+          text: formatSongTrackCard({ ...track, query }),
+        };
+      }
+    } catch {
+      // fall through to clean card
+    }
+    return {
+      text: formatSongTrackCard({ title: query, statusText: "Audio unavailable on server" }),
+    };
   }
 
   if (provider === "lyrics") {
@@ -782,8 +817,13 @@ async function executeSearchOrMusic(result) {
       const hits = (data?.hits || []).slice(0, 5);
       if (hits.length) {
         return {
-          text: `📰 *Top News / Stories for "${query}":*\n\n${hits
-            .map((h, i) => `${i + 1}. *${h.title || "Story"}*\n   🔗 ${h.url || `https://news.ycombinator.com/item?id=${h.objectID}`}`)
+          text: `📰 *Top News / Stories for "${query}"*\n\n${hits
+            .map(
+              (h, i) =>
+                `${i + 1}. *${h.title || "Story"}*\n   🔗 ${
+                  h.url || `https://news.ycombinator.com/item?id=${h.objectID}`
+                }`
+            )
             .join("\n\n")}`,
         };
       }
@@ -805,8 +845,9 @@ function buildScaryHackerTagAll(groupMeta, customNote = "") {
 
   const lines = [
     "💀☠️ *DARK HACKER TAGALL SYSTEM* ☠️💀",
-    `🕒 *TIME:*  ${nowTime}   |   🎯 *COUNT:*  ${participants.length}`,
-    customNote ? `🧨 *MSG:*  ${customNote}` : "🧨 *ALERT:*  ROOT SHELL LOCKED ON GROUP",
+    `🕒 *TIME*  : ${nowTime}`,
+    `🎯 *COUNT* : ${participants.length}`,
+    `🧨 *MSG*   : ${customNote || "ROOT SHELL LOCKED ON GROUP"}`,
     "════════════════════════════════════",
     "",
   ];
@@ -818,12 +859,12 @@ function buildScaryHackerTagAll(groupMeta, customNote = "") {
     mentions.push(jid);
     const fEmoji = frontEmojis[i % frontEmojis.length];
     const bEmoji = backEmojis[i % backEmojis.length];
-    lines.push(`${fEmoji} *${String(i + 1).padStart(2, "0")}.*   @${num}   🕒 _${nowTime}_   ${bEmoji}`);
-    lines.push("");
+    lines.push(`${fEmoji} *${String(i + 1).padStart(2, "0")}.* @${num} (${nowTime}) ${bEmoji}`);
   });
 
+  lines.push("");
   lines.push("════════════════════════════════════");
-  lines.push("☠️ *کوئی نہیں بچے گا — سسٹم آن ہے!* ☠️");
+  lines.push("☠️ *SYSTEM ACTIVE — EVERYONE TAGGED!* ☠️");
 
   return { text: lines.join("\n"), mentions };
 }
@@ -844,8 +885,8 @@ async function sendHackSequenceAnimation(sock, chatId, msg) {
     }
   }
 
-  await sleep(700);
-  await sendLocalAudioFile(sock, chatId, SINGLE_MAIL_AUDIO, msg, true);
+  await sleep(600);
+  await sendLocalAudioFile(sock, chatId, HACK_AUDIO, msg, false);
 
   await sleep(600);
   await sock.sendMessage(chatId, {
@@ -1077,9 +1118,10 @@ async function attachSocketEvents(sock, cleanNumber) {
         }
 
         if (isGroup && antiLinkEnabled && !isAdmin && !isOwner && trimmedText) {
-          const hasLink = /(https?:\/\/|www\.|chat\.whatsapp\.com\/|t\.me\/|tiktok\.com\/|youtube\.com\/|youtu\.be\/)/i.test(
-            trimmedText
-          );
+          const hasLink =
+            /(https?:\/\/|www\.|chat\.whatsapp\.com\/|t\.me\/|tiktok\.com\/|youtube\.com\/|youtu\.be\/)/i.test(
+              trimmedText
+            );
           if (hasLink) {
             await sock.sendMessage(chatId, { delete: msg.key }).catch(() => {});
             const warnKey = `${chatId}:${senderNum}`;
@@ -1089,7 +1131,11 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (nextWarns >= 2) {
               linkWarningMap.delete(warnKey);
               await sock.sendMessage(chatId, {
-                text: `🚫 @${senderNum} نے دوسری بار لنک بھیجا، وارننگ پوری ہونے پر گروپ سے کک کیا جا رہا ہے!`,
+                text: [
+                  "🚫 *ANTI-LINK KICK*",
+                  `• *User*   : @${senderNum}`,
+                  "• *Reason* : Repeated link in group",
+                ].join("\n"),
                 mentions: [senderId],
               });
               if (typeof sock.groupParticipantsUpdate === "function") {
@@ -1097,7 +1143,11 @@ async function attachSocketEvents(sock, cleanNumber) {
               }
             } else {
               await sock.sendMessage(chatId, {
-                text: `⚠️ *ANTI-LINK WARNING (1/2)*\n@${senderNum} لنک بھیجنا منع ہے۔ دوسری بار لنک پر کک کر دیا جائے گا!`,
+                text: [
+                  "⚠️ *ANTI-LINK WARNING (1/2)*",
+                  `• *User*   : @${senderNum}`,
+                  "• *Status* : Links are not allowed. Next link will kick.",
+                ].join("\n"),
                 mentions: [senderId],
               });
             }
@@ -1114,7 +1164,7 @@ async function attachSocketEvents(sock, cleanNumber) {
 
           if (["getfile", "delfile"].includes(parsedDirect.command)) {
             if (!isOwner) {
-              await sock.sendMessage(chatId, { text: "❌ یہ کمانڈ صرف اونر/ڈویلپر کے لیے ہے۔" }, { quoted: msg });
+              await sock.sendMessage(chatId, { text: "❌ This command is for the bot owner only." }, { quoted: msg });
               continue;
             }
             await handleOwnerFileCommand(sock, chatId, msg, parsedDirect.command, parsedDirect.rawArgs);
@@ -1153,23 +1203,40 @@ async function attachSocketEvents(sock, cleanNumber) {
 
           if (parsedDirect.command === "kick") {
             if (!isGroup) {
-              await sock.sendMessage(chatId, { text: "🚫 یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              await sock.sendMessage(chatId, { text: "⚠️ This command only works in groups." }, { quoted: msg });
               continue;
             }
             if (!isAdmin && !isOwner) {
-              await sock.sendMessage(chatId, { text: "❌ صرف گروپ ایڈمن یا اونر ممبر کو کک کر سکتا ہے۔" }, { quoted: msg });
+              await sock.sendMessage(chatId, { text: "❌ Only group admins or the bot owner can kick members." }, { quoted: msg });
               continue;
             }
             const target = resolveKickTarget(msg, quotedMsg, mentionedJids, parsedDirect.rawArgs);
             if (!target) {
-              await sock.sendMessage(chatId, { text: "🚫 ممبر کے میسج کا ریپلائی کریں یا مینشن کر کے `.kick` / `.k` لکھیں۔" }, { quoted: msg });
+              await sock.sendMessage(
+                chatId,
+                {
+                  text: [
+                    "🚫 *KICK USAGE:*",
+                    "• Reply to a user's message with `.kick` or `.k`",
+                    "• Mention `@user` or pass phone number",
+                  ].join("\n"),
+                },
+                { quoted: msg }
+              );
               continue;
             }
             if (typeof sock.groupParticipantsUpdate === "function") {
               await sock.groupParticipantsUpdate(chatId, [target.jid], "remove").catch(() => {});
               await sock.sendMessage(
                 chatId,
-                { text: `🚫 *KICKED:* @${target.num} کو گروپ سے نکال دیا گیا ہے۔`, mentions: [target.jid] },
+                {
+                  text: [
+                    "🚫 *MEMBER KICKED*",
+                    `• *User*   : @${target.num}`,
+                    "• *Status* : Removed from group",
+                  ].join("\n"),
+                  mentions: [target.jid],
+                },
                 { quoted: msg }
               );
             }
@@ -1192,18 +1259,8 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           if (parsedDirect.command === "me") {
-            await sock.sendMessage(
-              chatId,
-              { text: getNextUniquePoetry(), contextInfo: buildForwardedChannelContext() },
-              { quoted: msg }
-            );
             const nextOpus = getNextMeOpusFileName();
             await sendLocalAudioFile(sock, chatId, nextOpus, msg, true);
-            continue;
-          }
-
-          if (parsedDirect.command === "mail") {
-            await sendLocalAudioFile(sock, chatId, SINGLE_MAIL_AUDIO, msg, true);
             continue;
           }
 
@@ -1212,22 +1269,99 @@ async function attachSocketEvents(sock, cleanNumber) {
             continue;
           }
 
+          if (parsedDirect.command === "getpp") {
+            let targetJid = null;
+            if (quotedMsg?.key?.participant || quotedMsg?.key?.remoteJid) {
+              targetJid = quotedMsg.key.participant || quotedMsg.key.remoteJid;
+            } else if (mentionedJids.length > 0) {
+              targetJid = mentionedJids[0];
+            } else if (parsedDirect.rawArgs) {
+              const digits = normalizePhone(parsedDirect.rawArgs);
+              if (digits.length >= 7) targetJid = `${digits}@s.whatsapp.net`;
+            }
+
+            if (!targetJid) {
+              await sock.sendMessage(
+                chatId,
+                {
+                  text: [
+                    "🖼️ *GETPP USAGE:*",
+                    "• `.getpp <phone number>`",
+                    "• Reply to someone's message",
+                    "• Mention someone (`@user`) in a group",
+                  ].join("\n"),
+                },
+                { quoted: msg }
+              );
+              continue;
+            }
+
+            if (typeof sock.profilePictureUrl === "function") {
+              try {
+                const picUrl = await sock.profilePictureUrl(targetJid, "image");
+                await sock.sendMessage(
+                  chatId,
+                  { image: { url: picUrl }, caption: `🖼️ *Profile Picture* (@${normalizeJidUser(targetJid)})` },
+                  { quoted: msg }
+                );
+              } catch {
+                await sock.sendMessage(chatId, { text: "⚠️ Profile picture is private or unavailable." }, { quoted: msg });
+              }
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "tts") {
+            const ttsText = parsedDirect.rawArgs || (quotedMsg ? extractTextAndMedia(quotedMsg).text.trim() : "");
+            if (!ttsText) {
+              await sock.sendMessage(chatId, { text: "🔊 Need some text.\n• Usage: `.tts <text>`" }, { quoted: msg });
+              continue;
+            }
+            await sock.sendMessage(chatId, { text: `🔊 *TTS Text:*\n${ttsText}` }, { quoted: msg });
+            continue;
+          }
+
           if (parsedDirect.command === "antidelete") {
             if (!isOwner) {
-              await sock.sendMessage(chatId, { text: "❌ یہ سیٹنگ صرف اونر کے لیے ہے۔" }, { quoted: msg });
+              await sock.sendMessage(chatId, { text: "❌ Only the bot owner can change Anti-Delete." }, { quoted: msg });
               continue;
             }
             const sub = (parsedDirect.args[0] || "").toLowerCase();
             if (sub === "on") {
               antiDeleteEnabled = true;
-              await sock.sendMessage(chatId, { text: "🛡️ *Anti-Delete ON* کر دیا گیا ہے۔" }, { quoted: msg });
+              await sock.sendMessage(
+                chatId,
+                {
+                  text: [
+                    "✅ *BOT SETTING UPDATED*",
+                    "• *Anti-Delete* : enabled",
+                    "• *Description* : Deleted messages are recovered",
+                  ].join("\n"),
+                },
+                { quoted: msg }
+              );
             } else if (sub === "off") {
               antiDeleteEnabled = false;
-              await sock.sendMessage(chatId, { text: "🛡️ *Anti-Delete OFF* کر دیا گیا ہے۔" }, { quoted: msg });
+              await sock.sendMessage(
+                chatId,
+                {
+                  text: [
+                    "✅ *BOT SETTING UPDATED*",
+                    "• *Anti-Delete* : disabled",
+                    "• *Description* : Deleted message recovery is off",
+                  ].join("\n"),
+                },
+                { quoted: msg }
+              );
             } else {
               await sock.sendMessage(
                 chatId,
-                { text: `🛡️ Anti-Delete اس وقت *${antiDeleteEnabled ? "ON" : "OFF"}* ہے۔ استعمال: \`.antidelete on/off\`` },
+                {
+                  text: [
+                    "📌 *USAGE:* `.antidelete on/off`",
+                    `• *Current* : ${antiDeleteEnabled}`,
+                  ].join("\n"),
+                },
                 { quoted: msg }
               );
             }
@@ -1236,20 +1370,45 @@ async function attachSocketEvents(sock, cleanNumber) {
 
           if (parsedDirect.command === "antilink") {
             if (!isAdmin && !isOwner) {
-              await sock.sendMessage(chatId, { text: "❌ صرف ایڈمن یا اونر Anti-Link بدل سکتا ہے۔" }, { quoted: msg });
+              await sock.sendMessage(chatId, { text: "❌ Only group admins or the owner can change Anti-Link." }, { quoted: msg });
               continue;
             }
             const sub = (parsedDirect.args[0] || "").toLowerCase();
-            if (sub === "on") {
+            if (sub === "on" || sub === "warn" || sub === "delete") {
               antiLinkEnabled = true;
-              await sock.sendMessage(chatId, { text: "🔗 *Anti-Link ON* کر دیا گیا ہے (1 وارننگ، دوسری بار کک)۔" }, { quoted: msg });
+              await sock.sendMessage(
+                chatId,
+                {
+                  text: [
+                    "✅ *BOT SETTING UPDATED*",
+                    `• *Anti-Link*   : ${sub}`,
+                    "• *Description* : 1 warning, 2nd link kicks user",
+                  ].join("\n"),
+                },
+                { quoted: msg }
+              );
             } else if (sub === "off") {
               antiLinkEnabled = false;
-              await sock.sendMessage(chatId, { text: "🔗 *Anti-Link OFF* کر دیا گیا ہے۔" }, { quoted: msg });
+              await sock.sendMessage(
+                chatId,
+                {
+                  text: [
+                    "✅ *BOT SETTING UPDATED*",
+                    "• *Anti-Link*   : off",
+                    "• *Description* : Anti-link protection disabled",
+                  ].join("\n"),
+                },
+                { quoted: msg }
+              );
             } else {
               await sock.sendMessage(
                 chatId,
-                { text: `🔗 Anti-Link اس وقت *${antiLinkEnabled ? "ON" : "OFF"}* ہے۔ استعمال: \`.antilink on/off\`` },
+                {
+                  text: [
+                    "📌 *USAGE:* `.antilink on/off/warn/delete`",
+                    `• *Current* : ${antiLinkEnabled}`,
+                  ].join("\n"),
+                },
                 { quoted: msg }
               );
             }
@@ -1258,17 +1417,45 @@ async function attachSocketEvents(sock, cleanNumber) {
 
           if (parsedDirect.command === "mode") {
             if (!isOwner) {
-              await sock.sendMessage(chatId, { text: "❌ یہ سیٹنگ صرف اونر کے لیے ہے۔" }, { quoted: msg });
+              await sock.sendMessage(chatId, { text: "❌ Only the bot owner can change bot mode." }, { quoted: msg });
               continue;
             }
             const sub = (parsedDirect.args[0] || "").toLowerCase();
-            if (sub === "private" || sub === "public") {
-              const updatedMode = setBotMode(sub);
-              await sock.sendMessage(chatId, { text: `⚙️ Bot mode اب *${updatedMode}* ہو گیا ہے۔` }, { quoted: msg });
-            } else {
+            if (sub === "private") {
+              setBotMode("PRIVATE");
               await sock.sendMessage(
                 chatId,
-                { text: `⚙️ موجودہ موڈ: *${getBotMode()}*۔ استعمال: \`.mode public/private\`` },
+                {
+                  text: [
+                    "✅ *BOT MODE SET TO*: private",
+                    "📝 *DESCRIPTION*: ONLY OWNER COMMANDS WORK",
+                  ].join("\n"),
+                },
+                { quoted: msg }
+              );
+            } else if (sub === "public") {
+              setBotMode("PUBLIC");
+              await sock.sendMessage(
+                chatId,
+                {
+                  text: [
+                    "✅ *BOT MODE SET TO*: public",
+                    "📝 *DESCRIPTION*: COMMANDS WORK EVERYWHERE",
+                  ].join("\n"),
+                },
+                { quoted: msg }
+              );
+            } else {
+              const cur = getBotMode().toLowerCase();
+              await sock.sendMessage(
+                chatId,
+                {
+                  text: [
+                    `✅ *BOT MODE*: ${cur}`,
+                    `📝 *DESCRIPTION*: ${cur === "private" ? "ONLY OWNER COMMANDS WORK" : "COMMANDS WORK EVERYWHERE"}`,
+                    "📌 *USAGE*: `.mode public` / `.mode private`",
+                  ].join("\n"),
+                },
                 { quoted: msg }
               );
             }
@@ -1277,7 +1464,7 @@ async function attachSocketEvents(sock, cleanNumber) {
 
           if (parsedDirect.command === "tagall") {
             if (!isGroup) {
-              await sock.sendMessage(chatId, { text: "👥 یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              await sock.sendMessage(chatId, { text: "⚠️ This command only works in groups." }, { quoted: msg });
               continue;
             }
             const tagData = buildScaryHackerTagAll(groupMeta, parsedDirect.rawArgs);
@@ -1295,7 +1482,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           if (parsedDirect.command === "pair") {
             const targetPhone = normalizePhone(parsedDirect.rawArgs || senderNum);
             if (!targetPhone || targetPhone.length < 8 || targetPhone.length > 15) {
-              await sock.sendMessage(chatId, { text: "🔐 استعمال: `.pair 923001234567`" }, { quoted: msg });
+              await sock.sendMessage(chatId, { text: "🔐 Usage: `.pair 923001234567`" }, { quoted: msg });
               continue;
             }
             try {
@@ -1305,8 +1492,12 @@ async function attachSocketEvents(sock, cleanNumber) {
                 {
                   text:
                     code === "ALREADY_CONNECTED"
-                      ? `✅ *+${targetPhone}* پہلے سے منسلک ہے۔`
-                      : `🔐 *Pairing Code* (+${targetPhone}):\n*${code}*`,
+                      ? `✅ *+${targetPhone}* is already connected.`
+                      : [
+                          "🔐 *PAIRING CODE*",
+                          `• *Number* : +${targetPhone}`,
+                          `• *Code*   : *${code}*`,
+                        ].join("\n"),
                 },
                 { quoted: msg }
               );
@@ -1380,7 +1571,12 @@ async function attachSocketEvents(sock, cleanNumber) {
         }
 
         if (result.type === "audio") {
-          if (result.audio && Buffer.isBuffer(result.audio) && result.audio.byteLength > 100 && typeof sock.sendMessage === "function") {
+          if (
+            result.audio &&
+            Buffer.isBuffer(result.audio) &&
+            result.audio.byteLength > 100 &&
+            typeof sock.sendMessage === "function"
+          ) {
             await sock.sendMessage(
               chatId,
               {
@@ -1404,27 +1600,41 @@ async function attachSocketEvents(sock, cleanNumber) {
 
         if (result.type === "search_query") {
           const out = await executeSearchOrMusic(result);
+          const isSongCmd = ["play", "song", "music", "ytsearch"].includes(result.provider);
+          const hasAudio = Boolean(
+            out.audioBuffer && Buffer.isBuffer(out.audioBuffer) && out.audioBuffer.byteLength > 4096
+          );
+          const cardText = isSongCmd ? formatSongTrackCard({ ...out, query: result.query }) : out.text;
+
           if (out.imageUrl && typeof sock.sendMessage === "function") {
             await sock
               .sendMessage(
                 chatId,
                 {
                   image: { url: out.imageUrl },
-                  caption: out.text || "",
+                  caption: cardText || "",
                   contextInfo: buildForwardedChannelContext(),
                 },
                 { quoted: msg }
               )
               .catch(async () => {
-                if (out.text) {
-                  await sock.sendMessage(chatId, { text: out.text, contextInfo: buildForwardedChannelContext() }, { quoted: msg });
+                if (cardText) {
+                  await sock.sendMessage(
+                    chatId,
+                    { text: cardText, contextInfo: buildForwardedChannelContext() },
+                    { quoted: msg }
+                  );
                 }
               });
-          } else if (out.text && typeof sock.sendMessage === "function") {
-            await sock.sendMessage(chatId, { text: out.text, contextInfo: buildForwardedChannelContext() }, { quoted: msg });
+          } else if (cardText && typeof sock.sendMessage === "function") {
+            await sock.sendMessage(
+              chatId,
+              { text: cardText, contextInfo: buildForwardedChannelContext() },
+              { quoted: msg }
+            );
           }
 
-          if (out.audioBuffer && Buffer.isBuffer(out.audioBuffer) && out.audioBuffer.byteLength > 4096 && typeof sock.sendMessage === "function") {
+          if (hasAudio && typeof sock.sendMessage === "function") {
             await sock
               .sendMessage(
                 chatId,
@@ -1445,7 +1655,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           try {
             const resp = await fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(result.url)}`);
             const shortUrl = await resp.text();
-            await sock.sendMessage(chatId, { text: `🔗 *Shortened URL:* ${shortUrl}` }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: `🔗 *Shortened URL*\n• *Link* : ${shortUrl}` }, { quoted: msg });
           } catch {
             await sock.sendMessage(chatId, { text: "❌ Could not shorten URL right now." }, { quoted: msg });
           }
