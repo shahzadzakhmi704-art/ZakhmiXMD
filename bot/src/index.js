@@ -540,76 +540,26 @@ async function convertBufferWithFfmpeg(inputBuffer, inExt, outExt, extraArgs = [
   }
 }
 
-function parseImageDimensions(buf) {
-  if (!buf || buf.length < 24) return { width: 512, height: 512 };
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
-    const w = buf.readUInt32BE(16);
-    const h = buf.readUInt32BE(20);
-    if (w > 0 && h > 0 && w < 8000 && h < 8000) return { width: w, height: h };
-  }
-  if (buf[0] === 0xff && buf[1] === 0xd8) {
-    let i = 2;
-    while (i + 9 < buf.length) {
-      if (buf[i] === 0xff) {
-        const marker = buf[i + 1];
-        if (marker === 0xc0 || marker === 0xc2) {
-          const h = buf.readUInt16BE(i + 5);
-          const w = buf.readUInt16BE(i + 7);
-          if (w > 0 && h > 0) return { width: w, height: h };
-        }
-        const segLen = buf.readUInt16BE(i + 2);
-        if (segLen < 2) break;
-        i += 2 + segLen;
-      } else {
-        i += 1;
-      }
-    }
-  }
-  return { width: 512, height: 512 };
-}
-
-function buildWebpContainerFromRawData(payloadBuffer, width = 512, height = 512) {
-  const w = Math.max(1, Math.min(4096, width)) - 1;
-  const h = Math.max(1, Math.min(4096, height)) - 1;
-
-  const b0 = 0x2f;
-  const b1 = w & 0xff;
-  const b2 = ((w >> 8) & 0x3f) | ((h & 0x03) << 6);
-  const b3 = (h >> 2) & 0xff;
-  const b4 = ((h >> 10) & 0x0f) | (0 << 4);
-
-  const sampleBytes = payloadBuffer && payloadBuffer.length > 0 ? payloadBuffer : Buffer.from([0x00, 0x00]);
-  const vp8lData = Buffer.concat([
-    Buffer.from([b0, b1, b2, b3, b4]),
-    sampleBytes.subarray(0, Math.min(sampleBytes.length, 256)),
-  ]);
-  const paddedVp8l = vp8lData.length % 2 === 1 ? Buffer.concat([vp8lData, Buffer.from([0x00])]) : vp8lData;
-
-  const chunkHeader = Buffer.alloc(8);
-  chunkHeader.write("VP8L", 0, "ascii");
-  chunkHeader.writeUInt32LE(vp8lData.length, 4);
-
-  const riffPayloadSize = 4 + chunkHeader.length + paddedVp8l.length;
-  const riffHeader = Buffer.alloc(12);
-  riffHeader.write("RIFF", 0, "ascii");
-  riffHeader.writeUInt32LE(riffPayloadSize, 4);
-  riffHeader.write("WEBP", 8, "ascii");
-
-  return Buffer.concat([riffHeader, chunkHeader, paddedVp8l]);
+function isValidWebpBuffer(buf) {
+  return Boolean(
+    buf &&
+      Buffer.isBuffer(buf) &&
+      buf.length >= 16 &&
+      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buf.subarray(8, 12).toString("ascii") === "WEBP"
+  );
 }
 
 async function createRealStickerWebp(inputBuffer, mediaKind) {
   if (!inputBuffer || !Buffer.isBuffer(inputBuffer) || inputBuffer.length < 20) {
-    return null;
+    throw new Error("Invalid or empty media buffer for sticker conversion.");
   }
 
-  if (
-    inputBuffer.length > 12 &&
-    inputBuffer.subarray(0, 4).toString("ascii") === "RIFF" &&
-    inputBuffer.subarray(8, 12).toString("ascii") === "WEBP"
-  ) {
+  if (isValidWebpBuffer(inputBuffer)) {
     return inputBuffer;
   }
+
+  const errors = [];
 
   try {
     const webp = await convertBufferWithFfmpeg(
@@ -658,9 +608,12 @@ async function createRealStickerWebp(inputBuffer, mediaKind) {
             "0",
           ]
     );
-    if (webp && webp.length > 100) return webp;
-  } catch {
-    // try sharp
+    if (isValidWebpBuffer(webp)) {
+      return webp;
+    }
+    errors.push("FFmpeg produced invalid WebP output.");
+  } catch (err) {
+    errors.push(`FFmpeg error: ${err?.message || String(err)}`);
   }
 
   try {
@@ -672,28 +625,15 @@ async function createRealStickerWebp(inputBuffer, mediaKind) {
       })
       .webp({ quality: 80 })
       .toBuffer();
-    if (webp && webp.length > 100) return webp;
-  } catch {
-    // try jimp
-  }
-
-  try {
-    const jimpMod = require("jimp");
-    const Jimp = jimpMod.Jimp || jimpMod.default || jimpMod;
-    if (Jimp && typeof Jimp.read === "function") {
-      const img = await Jimp.read(inputBuffer);
-      img.contain(512, 512);
-      const pngBuf = await img.getBufferAsync(Jimp.MIME_PNG || "image/png");
-      if (pngBuf && pngBuf.length > 100) {
-        return buildWebpContainerFromRawData(pngBuf, 512, 512);
-      }
+    if (isValidWebpBuffer(webp)) {
+      return webp;
     }
-  } catch {
-    // ignore jimp fallback error
+    errors.push("Sharp produced invalid WebP output.");
+  } catch (err) {
+    errors.push(`Sharp error: ${err?.message || String(err)}`);
   }
 
-  const dims = parseImageDimensions(inputBuffer);
-  return buildWebpContainerFromRawData(inputBuffer, dims.width, dims.height);
+  throw new Error(errors.join(" | ") || "Failed to encode valid WebP sticker.");
 }
 
 async function processMediaCommand(sock, chatId, msg, result) {
@@ -718,17 +658,18 @@ async function processMediaCommand(sock, chatId, msg, result) {
   const buf = downloaded.buffer;
 
   if (tool === "s" || tool === "sticker" || tool === "as") {
-    const stickerBuf = await createRealStickerWebp(buf, downloaded.kind);
-    if (stickerBuf) {
+    try {
+      const stickerBuf = await createRealStickerWebp(buf, downloaded.kind);
       await sock.sendMessage(
         chatId,
         { sticker: stickerBuf, mimetype: "image/webp" },
         { quoted: msg }
       );
-    } else {
+    } catch (err) {
+      console.error("[ShahzadXMD] Sticker conversion failed:", err?.message || err);
       await sock.sendMessage(
         chatId,
-        { text: "❌ Unable to build sticker from this media." },
+        { text: `❌ Unable to build valid WebP sticker: ${err?.message || "Conversion error"}` },
         { quoted: msg }
       );
     }
@@ -739,8 +680,12 @@ async function processMediaCommand(sock, chatId, msg, result) {
     try {
       const pngBuf = await convertBufferWithFfmpeg(buf, "webp", "png");
       await sock.sendMessage(chatId, { image: pngBuf, caption: "🖼️ Sticker converted to image" }, { quoted: msg });
-    } catch {
-      await sock.sendMessage(chatId, { image: buf, caption: "🖼️ Image output" }, { quoted: msg });
+    } catch (err) {
+      await sock.sendMessage(
+        chatId,
+        { text: `❌ Could not convert sticker to image: ${err?.message || "Conversion error"}` },
+        { quoted: msg }
+      );
     }
     return;
   }
@@ -757,8 +702,12 @@ async function processMediaCommand(sock, chatId, msg, result) {
         { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false },
         { quoted: msg }
       );
-    } catch {
-      await sock.sendMessage(chatId, { text: "❌ Could not convert media to MP3." }, { quoted: msg });
+    } catch (err) {
+      await sock.sendMessage(
+        chatId,
+        { text: `❌ Could not convert media to MP3: ${err?.message || "Conversion error"}` },
+        { quoted: msg }
+      );
     }
     return;
   }
@@ -774,8 +723,12 @@ async function processMediaCommand(sock, chatId, msg, result) {
         "scale=trunc(iw/2)*2:trunc(ih/2)*2",
       ]);
       await sock.sendMessage(chatId, { video: mp4Buf, caption: "🎬 Converted to MP4" }, { quoted: msg });
-    } catch {
-      await sock.sendMessage(chatId, { text: "❌ Could not convert sticker/media to MP4." }, { quoted: msg });
+    } catch (err) {
+      await sock.sendMessage(
+        chatId,
+        { text: `❌ Could not convert sticker/media to MP4: ${err?.message || "Conversion error"}` },
+        { quoted: msg }
+      );
     }
     return;
   }
@@ -793,8 +746,12 @@ async function processMediaCommand(sock, chatId, msg, result) {
         vf,
       ]);
       await sock.sendMessage(chatId, { image: outImg, caption: `🎨 Applied *${tool}*` }, { quoted: msg });
-    } catch {
-      await sock.sendMessage(chatId, { image: buf, caption: `🎨 Processed with *${tool}*` }, { quoted: msg });
+    } catch (err) {
+      await sock.sendMessage(
+        chatId,
+        { text: `❌ Failed to apply *${tool}*: ${err?.message || "Conversion error"}` },
+        { quoted: msg }
+      );
     }
   }
 }
@@ -886,55 +843,6 @@ async function resolveFallbackSongTrack(query) {
     }
   } catch {
     // ignore iTunes error
-  }
-
-  const pipedInstances = [
-    "https://pipedapi.kavin.rocks",
-    "https://pipedapi.adminforge.de",
-  ];
-  for (const base of pipedInstances) {
-    try {
-      const sResp = await withTimeout(
-        fetch(`${base}/search?q=${encodeURIComponent(q)}&filter=music_songs`),
-        8000,
-        "Piped search timeout"
-      );
-      if (!sResp.ok) continue;
-      const sData = await sResp.json();
-      const first = Array.isArray(sData?.items) ? sData.items[0] : null;
-      const vidId = first?.url ? String(first.url).split("v=").pop()?.split("&")[0] : "";
-      if (!vidId) continue;
-
-      const stResp = await withTimeout(
-        fetch(`${base}/streams/${encodeURIComponent(vidId)}`),
-        8000,
-        "Piped streams timeout"
-      );
-      if (!stResp.ok) continue;
-      const stData = await stResp.json();
-      const streams = Array.isArray(stData?.audioStreams) ? stData.audioStreams : [];
-      const best = streams.find((s) => s?.url);
-      if (best?.url) {
-        const dl = await downloadAudioUrlBuffer(best.url, 15000);
-        if (dl?.buffer?.length > 4096) {
-          const durSec = Number(first?.duration || stData?.duration || 0);
-          const durStr = durSec
-            ? `${String(Math.floor(durSec / 60)).padStart(2, "0")}:${String(durSec % 60).padStart(2, "0")}`
-            : "N/A";
-          return {
-            title: first?.title || stData?.title || q,
-            duration: durStr,
-            views: first?.views ? String(first.views) : "N/A",
-            channel: first?.uploaderName || stData?.uploader || "YouTube",
-            imageUrl: first?.thumbnail || stData?.thumbnailUrl || null,
-            audioBuffer: dl.buffer,
-            audioMimetype: best.mimeType?.split(";")[0] || dl.mimetype || "audio/mp4",
-          };
-        }
-      }
-    } catch {
-      // try next instance
-    }
   }
 
   return null;
@@ -1270,8 +1178,8 @@ async function handleIncomingMessage({
     senderId,
     senderNum,
     isGroup,
-    isOwner: true,
-    isAdmin,
+    isOwner: Boolean(isOwner),
+    isAdmin: Boolean(isAdmin),
     groupMeta,
     quotedMsg,
     hasMedia,
