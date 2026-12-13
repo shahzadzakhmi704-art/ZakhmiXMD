@@ -12,6 +12,7 @@ const {
   buildMenuText,
   execute100Command,
 } = require("./commands100");
+const { fetchYouTubeSongTrack } = require("./ytMusic");
 
 const execFileAsync = promisify(execFile);
 const startTime = Date.now();
@@ -23,7 +24,6 @@ const pairRateLimit = new Map();
 const userCommandCooldown = new Map();
 const messageArchive = new Map();
 const linkWarningMap = new Map();
-const songQueryCursor = new Map();
 
 let lastConnectionError = null;
 let antiDeleteEnabled = true;
@@ -80,6 +80,19 @@ const URDU_SARAIKI_POETRY_LIST = [
   "✨ *شہزاد زخمی 007* ✨\n\nزخم بھر وی جان تے نشان رہ جاندے نے\nکچھ رشتے ٹٹ وی جان تے ارمان رہ جاندے نے۔ 🖤🌧️",
 ];
 
+const HACK_SEQUENCE_STEPS = [
+  "🔒 Initializing Hack Sequence...",
+  "💻 Connecting to Target Server...",
+  "🛡️ Bypassing Firewall...",
+  "🔑 Cracking Encryption...",
+  "📂 Accessing Database...",
+  "🔍 Searching for Data...",
+  "📥 Downloading Files...",
+  "🧹 Clearing Logs...",
+  "🚪 Closing Connection...",
+  "✅ Hack Complete! You've Been Hacked! 😈",
+];
+
 const SHORT_COMMAND_ALIASES = {
   m: "menu",
   k: "kick",
@@ -91,7 +104,7 @@ const SHORT_COMMAND_ALIASES = {
   ad: "antidelete",
   al: "antilink",
   md: "mode",
-  dh: "donthack",
+  dh: "hack",
 };
 
 const COMMAND_REACTIONS = {
@@ -107,7 +120,7 @@ const COMMAND_REACTIONS = {
   antilink: "🔗",
   mode: "⚙️",
   tagall: "💀",
-  donthack: "👾",
+  hack: "👾",
   kick: "🚫",
   kickall: "🚫",
   pair: "🔐",
@@ -123,6 +136,10 @@ process.on("unhandledRejection", (reason) => {
   lastConnectionError = `UnhandledRejection: ${reason?.message || String(reason)}`;
   console.error("[ShahzadXMD AutoRepair] unhandledRejection:", lastConnectionError);
 });
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function normalizePhone(input) {
   return String(input || "").replace(/[^0-9]/g, "");
@@ -193,7 +210,7 @@ function buildStyledBotMenu(state) {
     "",
     "─────── ⸨ ✦ 5. SYSTEM & PAIR ✦ ⸩ ───────",
     "│ ⚙️ `.mode` / `.md` ⚙️",
-    "│ 👾 `.donthack` / `.dh` 👾",
+    "│ 👾 `.hack` 👾",
     "│ 🔐 `.pair` 🔐",
     "",
     "──────────────────────────────",
@@ -541,145 +558,6 @@ async function openViewOnceMedia(sock, chatId, msg, quotedMsg) {
   }
 }
 
-function isValidAudioBuffer(buf, minBytes = 16384) {
-  if (!buf || !Buffer.isBuffer(buf) || buf.byteLength < minBytes) return false;
-  const headerAscii = buf.slice(0, 64).toString("utf8").trim().toLowerCase();
-  if (headerAscii.startsWith("<!doctype") || headerAscii.startsWith("<html") || headerAscii.startsWith("{")) {
-    return false;
-  }
-  return true;
-}
-
-async function tryDownloadFullAudioFromArchive(searchTerm) {
-  try {
-    const q = encodeURIComponent(`${searchTerm} mediatype:audio`);
-    const apiUrl = `https://archive.org/advancedsearch.php?q=${q}&fl[]=identifier,title&rows=6&page=1&output=json`;
-    const resp = await fetch(apiUrl);
-    if (!resp.ok) return null;
-    const data = await resp.json();
-    const docs = Array.isArray(data?.response?.docs) ? data.response.docs : [];
-
-    for (const doc of docs) {
-      if (!doc?.identifier) continue;
-      const metaUrl = `https://archive.org/metadata/${encodeURIComponent(doc.identifier)}`;
-      const mResp = await fetch(metaUrl);
-      if (!mResp.ok) continue;
-      const meta = await mResp.json();
-      const files = Array.isArray(meta?.files) ? meta.files : [];
-      const audioFile = files.find((f) => {
-        const name = String(f?.name || "").toLowerCase();
-        const size = Number(f?.size || 0);
-        return (name.endsWith(".mp3") || name.endsWith(".ogg") || name.endsWith(".m4a")) && size > 200000;
-      });
-      if (!audioFile?.name) continue;
-
-      const dlUrl = `https://archive.org/download/${encodeURIComponent(
-        doc.identifier
-      )}/${encodeURIComponent(audioFile.name)}`;
-      const aResp = await fetch(dlUrl);
-      if (!aResp.ok) continue;
-      const buf = Buffer.from(await aResp.arrayBuffer());
-      if (isValidAudioBuffer(buf, 65536)) {
-        return {
-          buffer: buf,
-          mimetype: audioFile.name.toLowerCase().endsWith(".ogg") ? "audio/ogg" : "audio/mpeg",
-          sourceLabel: "Full Audio",
-        };
-      }
-    }
-  } catch {
-    // ignore archive error
-  }
-  return null;
-}
-
-async function tryDownloadPreviewAudio(previewUrl) {
-  if (!previewUrl) return null;
-  try {
-    const aResp = await fetch(previewUrl);
-    if (!aResp.ok) return null;
-    const buf = Buffer.from(await aResp.arrayBuffer());
-    if (isValidAudioBuffer(buf, 16384)) {
-      return {
-        buffer: buf,
-        mimetype: "audio/mp4",
-        sourceLabel: "Track Audio",
-      };
-    }
-  } catch {
-    // ignore preview fetch error
-  }
-  return null;
-}
-
-async function fetchFreshMusicTrack(query) {
-  const cleanQuery = String(query || "").trim();
-  const qKey = cleanQuery.toLowerCase();
-  const prevIdx = songQueryCursor.get(qKey) || 0;
-
-  let trackName = cleanQuery;
-  let artistName = "Unknown Artist";
-  let albumName = "Single";
-  let durText = "Full Track";
-  let releaseDate = "";
-  let artworkUrl = null;
-  let previewUrl = null;
-
-  try {
-    const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
-      cleanQuery
-    )}&media=music&entity=song&limit=12`;
-    const resp = await fetch(searchUrl);
-    if (resp.ok) {
-      const data = await resp.json();
-      const results = Array.isArray(data?.results) ? data.results : [];
-      if (results.length > 0) {
-        const pickedIndex = prevIdx % results.length;
-        songQueryCursor.set(qKey, pickedIndex + 1);
-        const picked = results[pickedIndex];
-
-        trackName = picked.trackName || cleanQuery;
-        artistName = picked.artistName || "Unknown Artist";
-        albumName = picked.collectionName || "Single";
-        releaseDate = picked.releaseDate ? String(picked.releaseDate).slice(0, 10) : "";
-        previewUrl = picked.previewUrl || null;
-        artworkUrl = picked.artworkUrl100
-          ? String(picked.artworkUrl100).replace("100x100bb", "600x600bb")
-          : null;
-
-        const durationSec = Math.round(Number(picked.trackTimeMillis || 0) / 1000);
-        if (durationSec > 0) {
-          durText = `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, "0")}`;
-        }
-      }
-    }
-  } catch {
-    // ignore search error
-  }
-
-  let audioResult = await tryDownloadFullAudioFromArchive(`${trackName} ${artistName}`);
-  if (!audioResult) {
-    audioResult = await tryDownloadPreviewAudio(previewUrl);
-  }
-
-  const lines = [
-    "🎶 *SONG DETAILS* 🎶",
-    `• *Track:* ${trackName}`,
-    `• *Artist:* ${artistName}`,
-    `• *Album:* ${albumName}`,
-    `• *Duration:* ${durText}`,
-    releaseDate ? `• *Released:* ${releaseDate}` : "",
-    `• *Audio:* ${audioResult ? audioResult.sourceLabel : "Audio unavailable"}`,
-  ].filter(Boolean);
-
-  return {
-    text: lines.join("\n"),
-    imageUrl: artworkUrl,
-    audioBuffer: audioResult?.buffer || null,
-    audioMimetype: audioResult?.mimetype || "audio/mp4",
-  };
-}
-
 async function executeSearchOrMusic(result) {
   const provider = result.provider;
   const query = result.query;
@@ -747,7 +625,7 @@ async function executeSearchOrMusic(result) {
   }
 
   if (provider === "play" || provider === "song" || provider === "music" || provider === "ytsearch") {
-    return fetchFreshMusicTrack(query);
+    return fetchYouTubeSongTrack(query);
   }
 
   if (provider === "lyrics") {
@@ -818,23 +696,29 @@ function buildScaryHackerTagAll(groupMeta, customNote = "") {
   return { text: lines.join("\n"), mentions };
 }
 
-async function sendFunnyDontHackSequence(sock, chatId, msg) {
-  await sock.sendMessage(
-    chatId,
-    {
-      text: [
-        "👾 *DON'T HACK PROTOCOL ACTIVATED!* 👾",
-        "```",
-        " scanning_whatsapp_chappal.exe ...",
-        " firewall = 'Ammi_Ki_Chappal_v9.9' [BLOCKED]",
-        " injecting_chai_paratha_payload() -> 100%",
-        " hacker_status = 'Darr_Ke_Maare_Bhag_Gaya' 😂💀",
-        "```",
-        "😂 *ہی ہی! ہیکنگ نہیں، صرف ڈراما اور چائے کا کوڈ چل رہا ہے!*",
-      ].join("\n"),
-    },
-    { quoted: msg }
-  );
+async function sendHackSequenceAnimation(sock, chatId, msg) {
+  if (typeof sock.sendMessage !== "function") return;
+  const sent = await sock.sendMessage(chatId, { text: HACK_SEQUENCE_STEPS[0] }, { quoted: msg });
+
+  for (let i = 1; i < HACK_SEQUENCE_STEPS.length; i += 1) {
+    await sleep(950);
+    const stepText = HACK_SEQUENCE_STEPS[i];
+    if (sent?.key) {
+      await sock.sendMessage(chatId, { text: stepText, edit: sent.key }).catch(async () => {
+        await sock.sendMessage(chatId, { text: stepText });
+      });
+    } else {
+      await sock.sendMessage(chatId, { text: stepText });
+    }
+  }
+
+  await sleep(700);
+  await sendLocalAudioFile(sock, chatId, SINGLE_MAIL_AUDIO, msg, true);
+
+  await sleep(600);
+  await sock.sendMessage(chatId, {
+    text: "😂 You've been HACKED!\n| Don't worry, it's just for fun!",
+  });
 }
 
 function resolveKickTarget(msg, quotedMsg, mentionedJids, rawArgs) {
@@ -858,13 +742,11 @@ async function sendLocalAudioFile(sock, chatId, fileName, msg, ptt = false) {
   if (!fileName || typeof sock.sendMessage !== "function") return false;
   const fullPath = resolveMediaFilePath(fileName);
   if (!fs.existsSync(fullPath)) {
-    await sock.sendMessage(chatId, { text: `❌ Audio file not found: ${fileName}` }, { quoted: msg });
     return false;
   }
 
   const fileBuffer = fs.readFileSync(fullPath);
   if (!fileBuffer || fileBuffer.byteLength < 100) {
-    await sock.sendMessage(chatId, { text: `⚠️ Audio file is empty: ${fileName}` }, { quoted: msg });
     return false;
   }
 
@@ -1217,8 +1099,8 @@ async function attachSocketEvents(sock, cleanNumber) {
             continue;
           }
 
-          if (parsedDirect.command === "donthack") {
-            await sendFunnyDontHackSequence(sock, chatId, msg);
+          if (parsedDirect.command === "hack") {
+            await sendHackSequenceAnimation(sock, chatId, msg);
             continue;
           }
 
@@ -1354,13 +1236,13 @@ async function attachSocketEvents(sock, cleanNumber) {
             await sock.sendMessage(chatId, { text: out.text, contextInfo: buildForwardedChannelContext() }, { quoted: msg });
           }
 
-          if (out.audioBuffer && isValidAudioBuffer(out.audioBuffer, 4096) && typeof sock.sendMessage === "function") {
+          if (out.audioBuffer && Buffer.isBuffer(out.audioBuffer) && out.audioBuffer.byteLength > 4096 && typeof sock.sendMessage === "function") {
             await sock
               .sendMessage(
                 chatId,
                 {
                   audio: out.audioBuffer,
-                  mimetype: out.audioMimetype || "audio/mp4",
+                  mimetype: out.audioMimetype || "audio/mpeg",
                   ptt: false,
                   contextInfo: buildForwardedChannelContext(),
                 },
@@ -1777,7 +1659,7 @@ function createWebServer() {
               "<div>Pairing Code:</div>" +
               "<div class='code-row'>" +
                 "<span id='codeText' class='code'></span>" +
-                "<button id='copyBtn' type='button' class='btn-copy'>Copy Code</button>" +
+                "<button id='copyBtn' type="button" class='btn-copy'>Copy Code</button>" +
               "</div>";
             const codeSpan = document.getElementById("codeText");
             const copyBtn = document.getElementById("copyBtn");
