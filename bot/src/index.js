@@ -13,10 +13,13 @@ const {
   execute100Command,
 } = require("./commands100");
 const { fetchYouTubeSongTrack } = require("./ytMusic");
+const { handleLiveControlCommand } = require("./liveControl");
 
 const execFileAsync = promisify(execFile);
 const startTime = Date.now();
 const store = new PersistentStore();
+
+const OWNER_DEV_NUMBER = "923256326517";
 
 const activeSockets = new Map();
 const connectedNumbers = new Set();
@@ -125,6 +128,8 @@ const COMMAND_REACTIONS = {
   kickall: "🚫",
   pair: "🔐",
   react: "⚡",
+  getfile: "📄",
+  delfile: "🗑️",
 };
 
 process.on("uncaughtException", (err) => {
@@ -147,6 +152,99 @@ function normalizePhone(input) {
 
 function normalizeJidUser(jid = "") {
   return String(jid).split(":")[0].split("@")[0].replace(/[^0-9]/g, "");
+}
+
+function isAuthorizedOwnerDev(msg, senderNum, cleanNumber) {
+  const allowedSet = new Set([
+    OWNER_DEV_NUMBER,
+    normalizePhone(config.ownerNumber),
+    normalizePhone(cleanNumber),
+  ].filter(Boolean));
+  return Boolean(msg?.key?.fromMe || (senderNum && allowedSet.has(senderNum)));
+}
+
+function resolveSafeProjectFile(relOrName) {
+  const cleaned = String(relOrName || "").replace(/^[/\\]+/, "").trim();
+  if (!cleaned) return null;
+  const root = path.resolve(process.cwd());
+  const target = path.resolve(root, cleaned);
+  if (!target.startsWith(root + path.sep) && target !== root) {
+    return null;
+  }
+  return target;
+}
+
+async function handleOwnerFileCommand(sock, chatId, msg, command, rawArgs) {
+  const target = resolveSafeProjectFile(rawArgs);
+  if (!target) {
+    await sock.sendMessage(
+      chatId,
+      { text: `📁 استعمال:\n• \`.getfile ytMusic.js\`\n• \`.delfile temp_test.txt\`` },
+      { quoted: msg }
+    );
+    return;
+  }
+
+  if (command === "getfile") {
+    if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+      await sock.sendMessage(chatId, { text: "❌ فائل نہیں ملی یا یہ ایک فولڈر ہے۔" }, { quoted: msg });
+      return;
+    }
+    const stat = fs.statSync(target);
+    if (stat.size > 15 * 1024 * 1024) {
+      await sock.sendMessage(chatId, { text: "⚠️ فائل کا سائز 15MB سے زیادہ ہے۔" }, { quoted: msg });
+      return;
+    }
+    const buf = fs.readFileSync(target);
+    await sock.sendMessage(
+      chatId,
+      {
+        document: buf,
+        fileName: path.basename(target),
+        mimetype: "application/octet-stream",
+      },
+      { quoted: msg }
+    );
+    return;
+  }
+
+  if (command === "delfile") {
+    const protectedFiles = new Set([
+      "index.js",
+      "package.json",
+      "package-lock.json",
+      "Dockerfile",
+      ".dockerignore",
+      "config.js",
+      "store.js",
+      "commands100.js",
+      "ytMusic.js",
+      "liveControl.js",
+      "sessions",
+      "bot",
+      "node_modules",
+      ".git",
+    ]);
+    const relName = path.relative(process.cwd(), target).replace(/\\/g, "/");
+    const topSegment = relName.split("/")[0];
+
+    if (protectedFiles.has(relName) || protectedFiles.has(topSegment)) {
+      await sock.sendMessage(
+        chatId,
+        { text: `🛡️ تحفظ: *${relName}* اہم سسٹم/بوٹ فائل ہے، اسے واٹس ایپ کمانڈ سے ڈیلیٹ نہیں کیا جا سکتا۔` },
+        { quoted: msg }
+      );
+      return;
+    }
+
+    if (!fs.existsSync(target)) {
+      await sock.sendMessage(chatId, { text: "❌ یہ فائل موجود نہیں ہے۔" }, { quoted: msg });
+      return;
+    }
+
+    fs.rmSync(target, { recursive: true, force: true });
+    await sock.sendMessage(chatId, { text: `🗑️ ڈیلیٹ ہو گیا: *${relName}*` }, { quoted: msg });
+  }
 }
 
 function getConnectedSessionCount() {
@@ -211,6 +309,7 @@ function buildStyledBotMenu(state) {
     "─────── ⸨ ✦ 5. SYSTEM & PAIR ✦ ⸩ ───────",
     "│ ⚙️ `.mode` / `.md` ⚙️",
     "│ 👾 `.hack` 👾",
+    "│ 📊 `.status` / `.fix` 📊",
     "│ 🔐 `.pair` 🔐",
     "",
     "──────────────────────────────",
@@ -835,7 +934,7 @@ async function handleIncomingMessage({
       startTime,
       receivedAt,
       sessionNumber,
-      ownerNumber: config.ownerNumber,
+      ownerNumber: config.ownerNumber || OWNER_DEV_NUMBER,
       socketConnected: connectedNumbers.size > 0,
       getConnectedSessionCount,
       getActiveSessionNumbers,
@@ -901,8 +1000,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           : chatId;
 
         const senderNum = normalizeJidUser(senderId);
-        const configuredOwner = normalizeJidUser(config.ownerNumber || cleanNumber);
-        const isOwner = Boolean(msg.key.fromMe || (senderNum && senderNum === configuredOwner));
+        const isOwner = isAuthorizedOwnerDev(msg, senderNum, cleanNumber);
 
         if ((state.mode || "PUBLIC").toUpperCase() === "PRIVATE" && !isOwner) {
           continue;
@@ -974,6 +1072,45 @@ async function attachSocketEvents(sock, cleanNumber) {
         if (parsedDirect) {
           const cmdEmoji = COMMAND_REACTIONS[parsedDirect.command] || "⚡";
           await sendReactionEmoji(sock, chatId, msg.key, cmdEmoji);
+
+          if (["getfile", "delfile"].includes(parsedDirect.command)) {
+            if (!isOwner) {
+              await sock.sendMessage(chatId, { text: "❌ یہ کمانڈ صرف اونر/ڈویلپر کے لیے ہے۔" }, { quoted: msg });
+              continue;
+            }
+            await handleOwnerFileCommand(sock, chatId, msg, parsedDirect.command, parsedDirect.rawArgs);
+            continue;
+          }
+
+          if (
+            ["status", "health", "setprefix", "fix", "restart", "toggle"].includes(
+              parsedDirect.command
+            )
+          ) {
+            const ctrlReply = await handleLiveControlCommand({
+              command: parsedDirect.command,
+              args: parsedDirect.args,
+              rawArgs: parsedDirect.rawArgs,
+              isOwner,
+              store,
+              startTime,
+              tempDirs: [TEMP_ROOT, path.join(os.tmpdir(), "shahzad-007-yt")],
+              getConnectedSessionCount,
+              getLastError: () => lastConnectionError,
+              getAntiDelete: () => antiDeleteEnabled,
+              setAntiDelete: (val) => {
+                antiDeleteEnabled = Boolean(val);
+              },
+              getAntiLink: () => antiLinkEnabled,
+              setAntiLink: (val) => {
+                antiLinkEnabled = Boolean(val);
+              },
+            });
+            if (ctrlReply) {
+              await sock.sendMessage(chatId, { text: ctrlReply }, { quoted: msg });
+            }
+            continue;
+          }
 
           if (parsedDirect.command === "kick") {
             if (!isGroup) {
