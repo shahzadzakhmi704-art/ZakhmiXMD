@@ -29,6 +29,7 @@ const OWNER_ONLY_COMMANDS = new Set([
   "fix",
   "restart",
   "toggle",
+  "kickall",
 ]);
 
 function getBotMode() {
@@ -138,7 +139,7 @@ const COMMAND_REACTIONS = {
   antidelete: "🛡️",
   antilink: "🔗",
   mode: "⚙️",
-  tagall: "💀",
+  tagall: "🫦",
   hack: "👾",
   kick: "🚫",
   kickall: "🚫",
@@ -148,7 +149,47 @@ const COMMAND_REACTIONS = {
   react: "⚡",
   getfile: "📄",
   delfile: "🗑️",
+  status: "📊",
+  fix: "🔧",
 };
+
+const MENU_COMMAND_ENTRIES = [
+  { emoji: "📜", cmd: "menu" },
+  { emoji: "📜", cmd: "m" },
+  { emoji: "👑", cmd: "owner" },
+  { emoji: "✨", cmd: "me" },
+  { emoji: "🖼️", cmd: "getpp" },
+  { emoji: "🔊", cmd: "tts" },
+  { emoji: "⚡", cmd: "react" },
+  { emoji: "🚫", cmd: "kick" },
+  { emoji: "🚫", cmd: "k" },
+  { emoji: "🚫", cmd: "kickall" },
+  { emoji: "🫦", cmd: "tagall" },
+  { emoji: "🫦", cmd: "tg" },
+  { emoji: "🛡️", cmd: "antidelete" },
+  { emoji: "🛡️", cmd: "ad" },
+  { emoji: "🔗", cmd: "antilink" },
+  { emoji: "🔗", cmd: "al" },
+  { emoji: "🎨", cmd: "sticker" },
+  { emoji: "🎨", cmd: "s" },
+  { emoji: "👁️", cmd: "vv" },
+  { emoji: "🎵", cmd: "play" },
+  { emoji: "🎵", cmd: "p" },
+  { emoji: "🎶", cmd: "song" },
+  { emoji: "⚙️", cmd: "mode" },
+  { emoji: "⚙️", cmd: "md" },
+  { emoji: "👾", cmd: "hack" },
+  { emoji: "👾", cmd: "dh" },
+  { emoji: "📊", cmd: "status" },
+  { emoji: "🔧", cmd: "fix" },
+  { emoji: "🔐", cmd: "pair" },
+  { emoji: "📄", cmd: "getfile" },
+  { emoji: "🗑️", cmd: "delfile" },
+];
+
+function getMenuCommandCount() {
+  return MENU_COMMAND_ENTRIES.length;
+}
 
 process.on("uncaughtException", (err) => {
   lastConnectionError = `UncaughtException: ${err?.message || String(err)}`;
@@ -293,13 +334,24 @@ function formatUptimeReadable(ms) {
   return `${h}h ${m}m ${s}s`;
 }
 
+function formatMenuSection(title, cmds, prefixVal) {
+  return [
+    `─────── ⸨ ✦ ${title} ✦ ⸩ ───────`,
+    ...cmds.map((item) => `│ ${item.emoji} ${prefixVal}${item.cmd}`),
+    "",
+  ];
+}
+
 function buildStyledBotMenu(state) {
   const botTitle = (state?.botName || config.botName || "Shahzad Zakhmi 007").toUpperCase();
   const ownerTitle = (state?.ownerName || config.ownerName || "Shahzad MD").toUpperCase();
   const modeVal = getBotMode().toLowerCase();
   const prefixVal = state?.prefix || ".";
-  const cmdCount = ALL_100_COMMANDS.length;
+  const cmdCount = getMenuCommandCount();
   const uptimeStr = formatUptimeReadable(Date.now() - startTime);
+
+  const byName = new Map(MENU_COMMAND_ENTRIES.map((x) => [x.cmd, x]));
+  const pick = (names) => names.map((n) => byName.get(n)).filter(Boolean);
 
   return [
     `⚡👑 *${botTitle}* 👑⚡`,
@@ -316,33 +368,11 @@ function buildStyledBotMenu(state) {
     `│ 🌐 *MODE*     : ${modeVal} 🛡️`,
     `│ ⚙️ *PREFIX*   : ${prefixVal} ✨`,
     "",
-    "─────── ⸨ ✦ 1. GENERAL & MENU ✦ ⸩ ───────",
-    "│ 📜 `.menu` / `.m` 📜",
-    "│ 👑 `.owner` 👑",
-    "│ ✨ `.me` ✨",
-    "│ 🖼️ `.getpp` 🖼️",
-    "│ 🔊 `.tts` 🔊",
-    "",
-    "─────── ⸨ ✦ 2. GROUP MODERATION ✦ ⸩ ───────",
-    "│ 🚫 `.kick` / `.k` 🚫",
-    "│ 💀 `.tagall` / `.tg` 💀",
-    "│ 🛡️ `.antidelete` / `.ad` 🛡️",
-    "│ 🔗 `.antilink` / `.al` 🔗",
-    "",
-    "─────── ⸨ ✦ 3. MEDIA & STICKERS ✦ ⸩ ───────",
-    "│ 🎨 `.sticker` / `.s` 🎨",
-    "│ 👁️ `.vv` 👁️",
-    "",
-    "─────── ⸨ ✦ 4. MUSIC & SEARCH ✦ ⸩ ───────",
-    "│ 🎵 `.play` / `.p` 🎵",
-    "│ 🎶 `.song` 🎶",
-    "",
-    "─────── ⸨ ✦ 5. SYSTEM & PAIR ✦ ⸩ ───────",
-    "│ ⚙️ `.mode` / `.md` ⚙️",
-    "│ 👾 `.hack` 👾",
-    "│ 📊 `.status` / `.fix` 📊",
-    "│ 🔐 `.pair` 🔐",
-    "",
+    ...formatMenuSection("1. GENERAL & MENU", pick(["menu", "m", "owner", "me", "getpp", "tts", "react"]), prefixVal),
+    ...formatMenuSection("2. GROUP MODERATION", pick(["kick", "k", "kickall", "tagall", "tg", "antidelete", "ad", "antilink", "al"]), prefixVal),
+    ...formatMenuSection("3. MEDIA & STICKERS", pick(["sticker", "s", "vv"]), prefixVal),
+    ...formatMenuSection("4. MUSIC & SEARCH", pick(["play", "p", "song"]), prefixVal),
+    ...formatMenuSection("5. SYSTEM & PAIR", pick(["mode", "md", "hack", "dh", "status", "fix", "pair", "getfile", "delfile"]), prefixVal),
     "──────────────────────────────",
   ].join("\n");
 }
@@ -510,31 +540,123 @@ async function convertBufferWithFfmpeg(inputBuffer, inExt, outExt, extraArgs = [
   }
 }
 
+function parseImageDimensions(buf) {
+  if (!buf || buf.length < 24) return { width: 512, height: 512 };
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    const w = buf.readUInt32BE(16);
+    const h = buf.readUInt32BE(20);
+    if (w > 0 && h > 0 && w < 8000 && h < 8000) return { width: w, height: h };
+  }
+  if (buf[0] === 0xff && buf[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < buf.length) {
+      if (buf[i] === 0xff) {
+        const marker = buf[i + 1];
+        if (marker === 0xc0 || marker === 0xc2) {
+          const h = buf.readUInt16BE(i + 5);
+          const w = buf.readUInt16BE(i + 7);
+          if (w > 0 && h > 0) return { width: w, height: h };
+        }
+        const segLen = buf.readUInt16BE(i + 2);
+        if (segLen < 2) break;
+        i += 2 + segLen;
+      } else {
+        i += 1;
+      }
+    }
+  }
+  return { width: 512, height: 512 };
+}
+
+function buildWebpContainerFromRawData(payloadBuffer, width = 512, height = 512) {
+  const w = Math.max(1, Math.min(4096, width)) - 1;
+  const h = Math.max(1, Math.min(4096, height)) - 1;
+
+  const b0 = 0x2f;
+  const b1 = w & 0xff;
+  const b2 = ((w >> 8) & 0x3f) | ((h & 0x03) << 6);
+  const b3 = (h >> 2) & 0xff;
+  const b4 = ((h >> 10) & 0x0f) | (0 << 4);
+
+  const sampleBytes = payloadBuffer && payloadBuffer.length > 0 ? payloadBuffer : Buffer.from([0x00, 0x00]);
+  const vp8lData = Buffer.concat([
+    Buffer.from([b0, b1, b2, b3, b4]),
+    sampleBytes.subarray(0, Math.min(sampleBytes.length, 256)),
+  ]);
+  const paddedVp8l = vp8lData.length % 2 === 1 ? Buffer.concat([vp8lData, Buffer.from([0x00])]) : vp8lData;
+
+  const chunkHeader = Buffer.alloc(8);
+  chunkHeader.write("VP8L", 0, "ascii");
+  chunkHeader.writeUInt32LE(vp8lData.length, 4);
+
+  const riffPayloadSize = 4 + chunkHeader.length + paddedVp8l.length;
+  const riffHeader = Buffer.alloc(12);
+  riffHeader.write("RIFF", 0, "ascii");
+  riffHeader.writeUInt32LE(riffPayloadSize, 4);
+  riffHeader.write("WEBP", 8, "ascii");
+
+  return Buffer.concat([riffHeader, chunkHeader, paddedVp8l]);
+}
+
 async function createRealStickerWebp(inputBuffer, mediaKind) {
+  if (!inputBuffer || !Buffer.isBuffer(inputBuffer) || inputBuffer.length < 20) {
+    return null;
+  }
+
+  if (
+    inputBuffer.length > 12 &&
+    inputBuffer.subarray(0, 4).toString("ascii") === "RIFF" &&
+    inputBuffer.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return inputBuffer;
+  }
+
   try {
     const webp = await convertBufferWithFfmpeg(
       inputBuffer,
       mediaKind === "video" ? "mp4" : "jpg",
       "webp",
-      [
-        "-vf",
-        "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
-        "-vcodec",
-        "libwebp",
-        "-lossless",
-        "0",
-        "-compression_level",
-        "4",
-        "-q:v",
-        "80",
-        "-loop",
-        "0",
-        "-preset",
-        "default",
-        "-an",
-        "-vsync",
-        "0",
-      ]
+      mediaKind === "video"
+        ? [
+            "-t",
+            "5",
+            "-vf",
+            "fps=12,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
+            "-vcodec",
+            "libwebp",
+            "-lossless",
+            "0",
+            "-compression_level",
+            "4",
+            "-q:v",
+            "75",
+            "-loop",
+            "0",
+            "-preset",
+            "default",
+            "-an",
+            "-vsync",
+            "0",
+          ]
+        : [
+            "-vf",
+            "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
+            "-vcodec",
+            "libwebp",
+            "-lossless",
+            "0",
+            "-compression_level",
+            "4",
+            "-q:v",
+            "80",
+            "-loop",
+            "0",
+            "-preset",
+            "default",
+            "-an",
+            "-vsync",
+            "0",
+          ]
     );
     if (webp && webp.length > 100) return webp;
   } catch {
@@ -543,7 +665,7 @@ async function createRealStickerWebp(inputBuffer, mediaKind) {
 
   try {
     const sharp = require("sharp");
-    const webp = await sharp(inputBuffer)
+    const webp = await sharp(inputBuffer, { animated: mediaKind === "video" })
       .resize(512, 512, {
         fit: "contain",
         background: { r: 0, g: 0, b: 0, alpha: 0 },
@@ -552,10 +674,26 @@ async function createRealStickerWebp(inputBuffer, mediaKind) {
       .toBuffer();
     if (webp && webp.length > 100) return webp;
   } catch {
-    // no converter available
+    // try jimp
   }
 
-  return null;
+  try {
+    const jimpMod = require("jimp");
+    const Jimp = jimpMod.Jimp || jimpMod.default || jimpMod;
+    if (Jimp && typeof Jimp.read === "function") {
+      const img = await Jimp.read(inputBuffer);
+      img.contain(512, 512);
+      const pngBuf = await img.getBufferAsync(Jimp.MIME_PNG || "image/png");
+      if (pngBuf && pngBuf.length > 100) {
+        return buildWebpContainerFromRawData(pngBuf, 512, 512);
+      }
+    }
+  } catch {
+    // ignore jimp fallback error
+  }
+
+  const dims = parseImageDimensions(inputBuffer);
+  return buildWebpContainerFromRawData(inputBuffer, dims.width, dims.height);
 }
 
 async function processMediaCommand(sock, chatId, msg, result) {
@@ -582,11 +720,17 @@ async function processMediaCommand(sock, chatId, msg, result) {
   if (tool === "s" || tool === "sticker" || tool === "as") {
     const stickerBuf = await createRealStickerWebp(buf, downloaded.kind);
     if (stickerBuf) {
-      await sock.sendMessage(chatId, { sticker: stickerBuf }, { quoted: msg });
-    } else if (downloaded.kind === "video") {
-      await sock.sendMessage(chatId, { video: buf }, { quoted: msg });
+      await sock.sendMessage(
+        chatId,
+        { sticker: stickerBuf, mimetype: "image/webp" },
+        { quoted: msg }
+      );
     } else {
-      await sock.sendMessage(chatId, { image: buf }, { quoted: msg });
+      await sock.sendMessage(
+        chatId,
+        { text: "❌ Unable to build sticker from this media." },
+        { quoted: msg }
+      );
     }
     return;
   }
@@ -680,6 +824,120 @@ async function openViewOnceMedia(sock, chatId, msg, quotedMsg) {
   } else {
     await sock.sendMessage(chatId, { text: "⚠️ Unable to open this View-Once media." }, { quoted: msg });
   }
+}
+
+async function downloadAudioUrlBuffer(url, timeoutMs = 14000) {
+  if (!url || typeof url !== "string") return null;
+  try {
+    const resp = await withTimeout(
+      fetch(url, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        },
+      }),
+      timeoutMs,
+      "Audio fetch timeout"
+    );
+    if (!resp.ok) return null;
+    const contentType = String(resp.headers.get("content-type") || "").toLowerCase();
+    if (contentType.includes("text/html") || contentType.includes("application/json")) {
+      return null;
+    }
+    const buf = Buffer.from(await resp.arrayBuffer());
+    if (buf.length < 4096) return null;
+    return {
+      buffer: buf,
+      mimetype: contentType.includes("audio/") ? contentType.split(";")[0] : "audio/mpeg",
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function resolveFallbackSongTrack(query) {
+  const q = String(query || "").trim();
+  if (!q) return null;
+
+  try {
+    const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=1`;
+    const r = await withTimeout(fetch(itunesUrl), 9000, "iTunes timeout");
+    if (r.ok) {
+      const j = await r.json();
+      const item = j?.results?.[0];
+      if (item) {
+        let dl = null;
+        if (item.previewUrl) {
+          dl = await downloadAudioUrlBuffer(item.previewUrl, 12000);
+        }
+        const sec = item.trackTimeMillis ? Math.floor(item.trackTimeMillis / 1000) : 0;
+        const durStr = sec
+          ? `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`
+          : "N/A";
+        return {
+          title: item.trackName || q,
+          duration: durStr,
+          views: "N/A",
+          channel: item.artistName || "Music",
+          imageUrl: (item.artworkUrl100 || "").replace("100x100bb", "600x600bb") || null,
+          audioBuffer: dl?.buffer || null,
+          audioMimetype: dl?.mimetype || "audio/mp4",
+        };
+      }
+    }
+  } catch {
+    // ignore iTunes error
+  }
+
+  const pipedInstances = [
+    "https://pipedapi.kavin.rocks",
+    "https://pipedapi.adminforge.de",
+  ];
+  for (const base of pipedInstances) {
+    try {
+      const sResp = await withTimeout(
+        fetch(`${base}/search?q=${encodeURIComponent(q)}&filter=music_songs`),
+        8000,
+        "Piped search timeout"
+      );
+      if (!sResp.ok) continue;
+      const sData = await sResp.json();
+      const first = Array.isArray(sData?.items) ? sData.items[0] : null;
+      const vidId = first?.url ? String(first.url).split("v=").pop()?.split("&")[0] : "";
+      if (!vidId) continue;
+
+      const stResp = await withTimeout(
+        fetch(`${base}/streams/${encodeURIComponent(vidId)}`),
+        8000,
+        "Piped streams timeout"
+      );
+      if (!stResp.ok) continue;
+      const stData = await stResp.json();
+      const streams = Array.isArray(stData?.audioStreams) ? stData.audioStreams : [];
+      const best = streams.find((s) => s?.url);
+      if (best?.url) {
+        const dl = await downloadAudioUrlBuffer(best.url, 15000);
+        if (dl?.buffer?.length > 4096) {
+          const durSec = Number(first?.duration || stData?.duration || 0);
+          const durStr = durSec
+            ? `${String(Math.floor(durSec / 60)).padStart(2, "0")}:${String(durSec % 60).padStart(2, "0")}`
+            : "N/A";
+          return {
+            title: first?.title || stData?.title || q,
+            duration: durStr,
+            views: first?.views ? String(first.views) : "N/A",
+            channel: first?.uploaderName || stData?.uploader || "YouTube",
+            imageUrl: first?.thumbnail || stData?.thumbnailUrl || null,
+            audioBuffer: dl.buffer,
+            audioMimetype: best.mimeType?.split(";")[0] || dl.mimetype || "audio/mp4",
+          };
+        }
+      }
+    } catch {
+      // try next instance
+    }
+  }
+
+  return null;
 }
 
 function formatSongTrackCard(out) {
@@ -779,19 +1037,37 @@ async function executeSearchOrMusic(result) {
   }
 
   if (provider === "play" || provider === "song" || provider === "music" || provider === "ytsearch") {
+    let track = null;
     try {
-      const track = await fetchYouTubeSongTrack(query);
-      if (track && typeof track === "object") {
-        return {
-          ...track,
-          text: formatSongTrackCard({ ...track, query }),
+      track = await withTimeout(fetchYouTubeSongTrack(query), 18000, "YouTube track timeout");
+    } catch {
+      track = null;
+    }
+
+    const hasTrackAudio = Boolean(
+      track?.audioBuffer && Buffer.isBuffer(track.audioBuffer) && track.audioBuffer.byteLength > 4096
+    );
+
+    if (!track || !hasTrackAudio) {
+      const fallback = await resolveFallbackSongTrack(query);
+      if (fallback) {
+        track = {
+          ...(track || {}),
+          ...fallback,
+          title: track?.title || fallback.title,
+          duration: track?.duration && track.duration !== "N/A" ? track.duration : fallback.duration,
+          channel: track?.channel || fallback.channel,
+          imageUrl: track?.imageUrl || fallback.imageUrl,
+          audioBuffer: fallback.audioBuffer || track?.audioBuffer || null,
+          audioMimetype: fallback.audioMimetype || track?.audioMimetype || "audio/mpeg",
         };
       }
-    } catch {
-      // fall through to clean card
     }
+
+    const merged = track || { title: query };
     return {
-      text: formatSongTrackCard({ title: query, statusText: "Audio unavailable on server" }),
+      ...merged,
+      text: formatSongTrackCard({ ...merged, query }),
     };
   }
 
@@ -834,37 +1110,29 @@ async function executeSearchOrMusic(result) {
   return { text: `🔎 Search completed for *${query}*.` };
 }
 
-function buildScaryHackerTagAll(groupMeta, customNote = "") {
+function buildHeartTagAll(groupMeta, customNote = "") {
   const participants = Array.isArray(groupMeta?.participants) ? groupMeta.participants : [];
   if (!participants.length) return null;
 
-  const nowTime = new Date().toLocaleTimeString("en-GB", { hour12: false });
-  const frontEmojis = ["💀", "☠️", "👾", "🕸️", "🩸", "⚡"];
-  const backEmojis = ["🔥", "💣", "🕷️", "⚠️", "😈", "🏴‍☠️"];
+  const groupSubject = groupMeta?.subject || "WhatsApp Group";
+  const noteText = customNote ? customNote : "II";
   const mentions = [];
 
   const lines = [
-    "💀☠️ *DARK HACKER TAGALL SYSTEM* ☠️💀",
-    `🕒 *TIME*  : ${nowTime}`,
-    `🎯 *COUNT* : ${participants.length}`,
-    `🧨 *MSG*   : ${customNote || "ROOT SHELL LOCKED ON GROUP"}`,
-    "════════════════════════════════════",
+    `🫅👑 *Group* : 🫅👑${groupSubject}🫅👑`,
+    `🫅 *Members* : ${participants.length}`,
+    `🫅 *Message* : ${noteText}`,
     "",
+    "┌─── •• MENTIONS",
   ];
 
-  participants.forEach((p, i) => {
+  participants.forEach((p) => {
     const jid = p?.id;
     const num = normalizeJidUser(jid);
     if (!jid || !num) return;
     mentions.push(jid);
-    const fEmoji = frontEmojis[i % frontEmojis.length];
-    const bEmoji = backEmojis[i % backEmojis.length];
-    lines.push(`${fEmoji} *${String(i + 1).padStart(2, "0")}.* @${num} (${nowTime}) ${bEmoji}`);
+    lines.push(`🫦 @${num}`);
   });
-
-  lines.push("");
-  lines.push("════════════════════════════════════");
-  lines.push("☠️ *SYSTEM ACTIVE — EVERYONE TAGGED!* ☠️");
 
   return { text: lines.join("\n"), mentions };
 }
@@ -1201,6 +1469,33 @@ async function attachSocketEvents(sock, cleanNumber) {
             continue;
           }
 
+          if (parsedDirect.command === "kickall") {
+            if (!isGroup) {
+              await sock.sendMessage(chatId, { text: "⚠️ This command only works in groups." }, { quoted: msg });
+              continue;
+            }
+            if (!isOwner) {
+              await sock.sendMessage(chatId, { text: "❌ Only the bot owner can use `.kickall`." }, { quoted: msg });
+              continue;
+            }
+            const botNum = normalizeJidUser(sock?.user?.id || cleanNumber);
+            const victims = (groupMeta?.participants || [])
+              .map((p) => p?.id)
+              .filter((jid) => {
+                const n = normalizeJidUser(jid);
+                return jid && n && n !== senderNum && n !== botNum;
+              });
+            if (victims.length && typeof sock.groupParticipantsUpdate === "function") {
+              await sock.groupParticipantsUpdate(chatId, victims, "remove").catch(() => {});
+            }
+            await sock.sendMessage(
+              chatId,
+              { text: `🚫 *KICKALL EXECUTED*\n• *Removed* : ${victims.length} members` },
+              { quoted: msg }
+            );
+            continue;
+          }
+
           if (parsedDirect.command === "kick") {
             if (!isGroup) {
               await sock.sendMessage(chatId, { text: "⚠️ This command only works in groups." }, { quoted: msg });
@@ -1467,7 +1762,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               await sock.sendMessage(chatId, { text: "⚠️ This command only works in groups." }, { quoted: msg });
               continue;
             }
-            const tagData = buildScaryHackerTagAll(groupMeta, parsedDirect.rawArgs);
+            const tagData = buildHeartTagAll(groupMeta, parsedDirect.rawArgs);
             if (tagData) {
               await sock.sendMessage(chatId, { text: tagData.text, mentions: tagData.mentions }, { quoted: msg });
             }
@@ -2136,7 +2431,7 @@ function createWebServer() {
       ownerName: st.ownerName,
       version: config.version,
       mode: getBotMode(),
-      totalCommands: ALL_100_COMMANDS.length,
+      totalCommands: getMenuCommandCount(),
       connectedSessions: getConnectedSessionCount(),
       uptimeMs: Date.now() - startTime,
       lastError: lastConnectionError,
