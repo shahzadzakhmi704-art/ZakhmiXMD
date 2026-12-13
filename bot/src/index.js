@@ -3,7 +3,6 @@ const cors = require("cors");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const zlib = require("zlib");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
 const config = require("./config");
@@ -24,6 +23,7 @@ const pairRateLimit = new Map();
 const userCommandCooldown = new Map();
 const messageArchive = new Map();
 const linkWarningMap = new Map();
+const songQueryCursor = new Map();
 
 let lastConnectionError = null;
 let antiDeleteEnabled = true;
@@ -34,8 +34,17 @@ let meOpusIndex = 0;
 const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
 const TEMP_ROOT = path.join(os.tmpdir(), "shahzad-007-media");
 const MEDIA_FOLDER = path.join(process.cwd(), "bot/media");
+const CATEGORY_FOLDERS = {
+  general: path.join(process.cwd(), "bot/categories/general"),
+  moderation: path.join(process.cwd(), "bot/categories/moderation"),
+  media: path.join(process.cwd(), "bot/categories/media"),
+  music: path.join(process.cwd(), "bot/categories/music"),
+  system: path.join(process.cwd(), "bot/categories/system"),
+};
+
 fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
 fs.mkdirSync(TEMP_ROOT, { recursive: true });
+Object.values(CATEGORY_FOLDERS).forEach((dir) => fs.mkdirSync(dir, { recursive: true }));
 
 const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
 const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
@@ -61,27 +70,39 @@ const ME_OPUS_FILES = [
 ];
 
 const URDU_SARAIKI_POETRY_LIST = [
-  "✨ *شہزاد زخمی 007*\n\nٹُٹ کے وی جو مسکراندے رہندے نے\nاصل وچ اوہو دل دے سب توں زیادہ زخمی ہوندے نے۔ 💔🥀",
-  "✨ *شہزاد زخمی 007*\n\nاساں تے ہر راہ وچ پھل وچھائے سن\nپر لوکاں دے قدماں وچ ہمیشہ کنڈے ہی آئے سن۔ 🌹🖤",
-  "✨ *شہزاد زخمی 007*\n\nراتاں جاگ کے وی جے کوئی یاد نہ کرے\nتے فیر نیند وی آنکھاں توں روٹھ جاندی ہے۔ 🌙💫",
-  "✨ *شہزاد زخمی 007*\n\nچہرے تے ہاسے تے دل وچ طوفان رکھنا\nایہہ ہنر وی ہر کسے دے حصے نہیں آندا۔ ⚡🔥",
-  "✨ *شہزاد زخمی 007*\n\nسجنڑ بدلن تے کوئی گلہ نہیں ہوندا\nگلہ تے اوس ویلے ہوندے جدوں وقت بدل ویندا ہے۔ ⏳💔",
-  "✨ *شہزاد زخمی 007*\n\nخاموشی وی اک زبان ہوندی اے\nجیہڑی صرف اوہو سمجھدے نے جیہڑے دل نال سنڑدے نے۔ 🤍🎶",
-  "✨ *شہزاد زخمی 007*\n\nاساں تے اپنا آپ وی ہار بیٹھے\nتے اوہناں نوں فیر وی یقین نہ آیا۔ 🥀✨",
-  "✨ *شہزاد زخمی 007*\n\nزخم بھر وی جان تے نشان رہ جاندے نے\nکچھ رشتے ٹٹ وی جان تے ارمان رہ جاندے نے۔ 🖤🌧️",
+  "✨ *شہزاد زخمی 007* ✨\n\nٹُٹ کے وی جو مسکراندے رہندے نے\nاصل وچ اوہو دل دے سب توں زیادہ زخمی ہوندے نے۔ 💔🥀",
+  "✨ *شہزاد زخمی 007* ✨\n\nاساں تے ہر راہ وچ پھل وچھائے سن\nپر لوکاں دے قدماں وچ ہمیشہ کنڈے ہی آئے سن۔ 🌹🖤",
+  "✨ *شہزاد زخمی 007* ✨\n\nراتاں جاگ کے وی جے کوئی یاد نہ کرے\nتے فیر نیند وی آنکھاں توں روٹھ جاندی ہے۔ 🌙💫",
+  "✨ *شہزاد زخمی 007* ✨\n\nچہرے تے ہاسے تے دل وچ طوفان رکھنا\nایہہ ہنر وی ہر کسے دے حصے نہیں آندا۔ ⚡🔥",
+  "✨ *شہزاد زخمی 007* ✨\n\nسجنڑ بدلن تے کوئی گلہ نہیں ہوندا\nگلہ تے اوس ویلے ہوندے جدوں وقت بدل ویندا ہے۔ ⏳💔",
+  "✨ *شہزاد زخمی 007* ✨\n\nخاموشی وی اک زبان ہوندی اے\nجیہڑی صرف اوہو سمجھدے نے جیہڑے دل نال سنڑدے نے۔ 🤍🎶",
+  "✨ *شہزاد زخمی 007* ✨\n\nاساں تے اپنا آپ وی ہار بیٹھے\nتے اوہناں نوں فیر وی یقین نہ آیا۔ 🥀✨",
+  "✨ *شہزاد زخمی 007* ✨\n\nزخم بھر وی جان تے نشان رہ جاندے نے\nکچھ رشتے ٹٹ وی جان تے ارمان رہ جاندے نے۔ 🖤🌧️",
 ];
+
+// مختصر کمانڈ aliases
+const SHORT_COMMAND_ALIASES = {
+  m: "menu",
+  k: "kick",
+  s: "sticker",
+  vv: "vv",
+  me: "me",
+  p: "play",
+  tg: "tagall",
+  ad: "antidelete",
+  al: "antilink",
+  md: "mode",
+  dh: "donthack",
+};
 
 const COMMAND_REACTIONS = {
   menu: "📜",
-  m: "📜",
   owner: "👑",
   me: "✨",
   mail: "💌",
   song: "🎶",
   play: "🎵",
-  s: "🎨",
   sticker: "🎨",
-  as: "🌟",
   vv: "👁️",
   antidelete: "🛡️",
   antilink: "🔗",
@@ -137,35 +158,44 @@ function buildStyledBotMenu(state) {
   const uptimeStr = formatUptimeReadable(Date.now() - startTime);
 
   return [
-    `${botTitle} 🚩`,
+    `⚡👑 *${botTitle}* 👑⚡`,
     "",
     "بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ",
     "إِيَّاكَ نَعْبُدُ وَ إِيَّاكَ نَسْتَعِيْنُ ☝️",
     "",
     "─────── ⸨ ✦ SYSTEM INFO ✦ ⸩ ───────",
     "",
-    `│ 🤖 BOT NAME : ${botTitle} 🚩`,
-    `│ 👤 OWNER    : ${ownerTitle} 🚩`,
-    `│ ⏱️ UPTIME   : ${uptimeStr}`,
-    `│ 📜 CMDS     : ${cmdCount}`,
-    `│ 🌐 MODE     : ${modeVal}`,
-    `│ ⚙️ PREFIX   : ${prefixVal}`,
+    `│ 🤖 *BOT NAME* : ${botTitle} 🚩`,
+    `│ 👤 *OWNER*    : ${ownerTitle} 👑`,
+    `│ ⏱️ *UPTIME*   : ${uptimeStr} ⚡`,
+    `│ 📜 *CMDS*     : ${cmdCount} 🔥`,
+    `│ 🌐 *MODE*     : ${modeVal} 🛡️`,
+    `│ ⚙️ *PREFIX*   : ${prefixVal} ✨`,
     "",
-    "─────── ⸨ ✦ MAIN COMMANDS ✦ ⸩ ───────",
+    "─────── ⸨ ✦ 1. GENERAL & MENU ✦ ⸩ ───────",
+    "│ 📜 `.menu` / `.m` 📜",
+    "│ 👑 `.owner` 👑",
+    "│ ✨ `.me` ✨",
+    "│ 💌 `.mail` 💌",
     "",
-    "│ 📜 .menu / .m",
-    "│ 👑 .owner",
-    "│ ✨ .me (Voice + Poetry)",
-    "│ 💌 .mail",
-    "│ 🎵 .play / .song <name>",
-    "│ 🎨 .s / .sticker",
-    "│ 👁️ .vv (View Once)",
-    "│ 🛡️ .antidelete on/off",
-    "│ 🔗 .antilink on/off",
-    "│ ⚙️ .mode public/private",
-    "│ 💀 .tagall",
-    "│ 👾 .donthack",
-    "│ 🔐 .pair <number>",
+    "─────── ⸨ ✦ 2. GROUP MODERATION ✦ ⸩ ───────",
+    "│ 🚫 `.kick` / `.k` 🚫",
+    "│ 💀 `.tagall` / `.tg` 💀",
+    "│ 🛡️ `.antidelete` / `.ad` 🛡️",
+    "│ 🔗 `.antilink` / `.al` 🔗",
+    "",
+    "─────── ⸨ ✦ 3. MEDIA & STICKERS ✦ ⸩ ───────",
+    "│ 🎨 `.sticker` / `.s` 🎨",
+    "│ 👁️ `.vv` 👁️",
+    "",
+    "─────── ⸨ ✦ 4. MUSIC & SEARCH ✦ ⸩ ───────",
+    "│ 🎵 `.play` / `.p` 🎵",
+    "│ 🎶 `.song` 🎶",
+    "",
+    "─────── ⸨ ✦ 5. SYSTEM & PAIR ✦ ⸩ ───────",
+    "│ ⚙️ `.mode` / `.md` ⚙️",
+    "│ 👾 `.donthack` / `.dh` 👾",
+    "│ 🔐 `.pair` 🔐",
     "",
     "──────────────────────────────",
   ].join("\n");
@@ -217,10 +247,11 @@ function parseCommand(rawText, prefix = store.getState().prefix || ".") {
   const body = trimmed.slice(prefix.length).trim();
   if (!body) return null;
   const parts = body.split(/\s+/);
-  const command = parts[0].toLowerCase();
+  const rawCmd = parts[0].toLowerCase();
+  const command = SHORT_COMMAND_ALIASES[rawCmd] || rawCmd;
   const args = parts.slice(1);
   const rawArgs = body.slice(parts[0].length).trim();
-  return { command, args, rawArgs, raw: trimmed };
+  return { command, rawCmd, args, rawArgs, raw: trimmed };
 }
 
 function unwrapViewOnceMessage(messageObj) {
@@ -239,7 +270,7 @@ function unwrapViewOnceMessage(messageObj) {
 
 function extractTextAndMedia(msg) {
   const rawM = msg?.message;
-  if (!rawM) return { text: "", hasMedia: false, mediaType: null, quotedMsg: null };
+  if (!rawM) return { text: "", hasMedia: false, mediaType: null, quotedMsg: null, mentionedJids: [] };
   const m = unwrapViewOnceMessage(rawM);
 
   const contextInfo =
@@ -250,6 +281,8 @@ function extractTextAndMedia(msg) {
     m.stickerMessage?.contextInfo ||
     rawM.extendedTextMessage?.contextInfo ||
     null;
+
+  const mentionedJids = Array.isArray(contextInfo?.mentionedJid) ? contextInfo.mentionedJid : [];
 
   const quotedRaw = contextInfo?.quotedMessage ? unwrapViewOnceMessage(contextInfo.quotedMessage) : null;
   const quotedMsg = quotedRaw
@@ -290,7 +323,7 @@ function extractTextAndMedia(msg) {
     mediaType = "sticker";
   }
 
-  return { text: String(text || ""), hasMedia, mediaType, quotedMsg };
+  return { text: String(text || ""), hasMedia, mediaType, quotedMsg, mentionedJids };
 }
 
 async function downloadBaileysMediaBuffer(messageObj) {
@@ -337,44 +370,10 @@ async function convertBufferWithFfmpeg(inputBuffer, inExt, outExt, extraArgs = [
   }
 }
 
-// خالص جاوا اسکرپٹ (بغیر ffmpeg / sharp) کے ایک درست 64x64 lossless WebP (VP8L) اسٹیکر بفر بنانا
-function buildPureJsStickerWebp() {
-  const width = 64;
-  const height = 64;
-  // VP8L signature (0x2f) + packed width/height
-  const wMinus1 = width - 1;
-  const hMinus1 = height - 1;
-  const bits = BigInt(wMinus1) | (BigInt(hMinus1) << 14n) | (1n << 28n);
-  const header5 = Buffer.alloc(5);
-  header5.writeUInt32LE(Number(bits & 0xffffffffn), 0);
-  header5[4] = Number((bits >> 32n) & 0xffn);
-
-  // سادہ lossless VP8L bitstream chunk (چونکہ یہ محض fallback ہے جب ffmpeg/sharp دستیاب نہ ہو)
-  const rawPayload = Buffer.concat([
-    Buffer.from([0x2f]),
-    header5,
-    Buffer.from([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
-  ]);
-
-  const vp8lChunkData = rawPayload.length % 2 === 1 ? Buffer.concat([rawPayload, Buffer.from([0x00])]) : rawPayload;
-  const vp8lChunk = Buffer.alloc(8 + vp8lChunkData.length);
-  vp8lChunk.write("VP8L", 0, "ascii");
-  vp8lChunk.writeUInt32LE(rawPayload.length, 4);
-  vp8lChunkData.copy(vp8lChunk, 8);
-
-  const riffSize = 4 + vp8lChunk.length;
-  const out = Buffer.alloc(8 + riffSize);
-  out.write("RIFF", 0, "ascii");
-  out.writeUInt32LE(riffSize, 4);
-  out.write("WEBP", 8, "ascii");
-  vp8lChunk.copy(out, 12);
-  return out;
-}
-
-async function createStickerBufferSmart(inputBuffer, mediaKind) {
-  // 1) ffmpeg
+// صرف اصلی WebP کنورژن (ffmpeg یا sharp)؛ اگر دستیاب نہ ہو تو null تاکہ خالی ڈبہ نہ بنے
+async function createRealStickerWebp(inputBuffer, mediaKind) {
   try {
-    return await convertBufferWithFfmpeg(
+    const webp = await convertBufferWithFfmpeg(
       inputBuffer,
       mediaKind === "video" ? "mp4" : "jpg",
       "webp",
@@ -398,22 +397,26 @@ async function createStickerBufferSmart(inputBuffer, mediaKind) {
         "0",
       ]
     );
+    if (webp && webp.length > 100) return webp;
   } catch {
-    // 2) sharp
-    try {
-      const sharp = require("sharp");
-      return await sharp(inputBuffer)
-        .resize(512, 512, {
-          fit: "contain",
-          background: { r: 0, g: 0, b: 0, alpha: 0 },
-        })
-        .webp({ quality: 80 })
-        .toBuffer();
-    } catch {
-      // 3) Pure JS RIFF/WEBP container fallback (تاکہ سرور پر ffmpeg/sharp نہ ہونے پر بھی اسٹیکر فارمیٹ میں جائے)
-      return buildPureJsStickerWebp();
-    }
+    // try sharp
   }
+
+  try {
+    const sharp = require("sharp");
+    const webp = await sharp(inputBuffer)
+      .resize(512, 512, {
+        fit: "contain",
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      })
+      .webp({ quality: 80 })
+      .toBuffer();
+    if (webp && webp.length > 100) return webp;
+  } catch {
+    // no converter available
+  }
+
+  return null;
 }
 
 async function processMediaCommand(sock, chatId, msg, result) {
@@ -428,7 +431,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
   if (!downloaded || !downloaded.buffer?.length) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ میڈیا نہیں مل سکی۔ تصویر یا ویڈیو کا ریپلائی کریں یا کیپشن میں `.s` لکھیں۔" },
+      { text: "❌ تصویر یا ویڈیو کا ریپلائی کر کے `.s` یا `.sticker` لکھیں۔" },
       { quoted: msg }
     );
     return;
@@ -438,11 +441,21 @@ async function processMediaCommand(sock, chatId, msg, result) {
   const buf = downloaded.buffer;
 
   if (tool === "s" || tool === "sticker" || tool === "as") {
-    const stickerBuf = await createStickerBufferSmart(buf, downloaded.kind);
-    if (stickerBuf && Buffer.isBuffer(stickerBuf) && stickerBuf.length > 0) {
+    const stickerBuf = await createRealStickerWebp(buf, downloaded.kind);
+    if (stickerBuf) {
       await sock.sendMessage(chatId, { sticker: stickerBuf }, { quoted: msg });
+    } else if (downloaded.kind === "video") {
+      await sock.sendMessage(
+        chatId,
+        { video: buf, caption: "🎬 ویڈیو اسٹیکر کنورٹر (`ffmpeg`) سرور پر نہیں ہے، اس لیے ویڈیو بھیجی گئی ہے۔" },
+        { quoted: msg }
+      );
     } else {
-      await sock.sendMessage(chatId, { image: buf, caption: "🖼️ Sticker output" }, { quoted: msg });
+      await sock.sendMessage(
+        chatId,
+        { image: buf, caption: "🖼️ خالی ڈبے سے بچنے کے لیے اصل تصویر بھیجی گئی ہے۔" },
+        { quoted: msg }
+      );
     }
     return;
   }
@@ -547,61 +560,48 @@ function isValidAudioBytes(buf) {
   return true;
 }
 
-// صرف اصلی میوزک کیٹلاگ سے متعلقہ گانا تلاش کرنا (عربی دعا / سرمن یا غیر متعلقہ چیزوں سے بچاؤ کے لیے)
-async function fetchMatchedMusicTrack(query) {
+// ہر بار مختلف/تازہ گانا لانے کے لیے (بار بار پرانا ایک ہی نتیجہ نہ آئے)
+async function fetchFreshMusicTrack(query) {
   const cleanQuery = String(query || "").trim();
-  const terms = cleanQuery
-    .toLowerCase()
-    .split(/\s+/)
-    .filter((w) => w.length > 1 && !["song", "wale", "wala", "play"].includes(w));
+  const qKey = cleanQuery.toLowerCase();
+  const prevIdx = songQueryCursor.get(qKey) || 0;
 
   try {
     const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
       cleanQuery
-    )}&media=music&entity=song&limit=10`;
+    )}&media=music&entity=song&limit=12`;
     const resp = await fetch(searchUrl);
     if (resp.ok) {
       const data = await resp.json();
       const results = Array.isArray(data?.results) ? data.results : [];
       if (results.length > 0) {
-        // کیوری کے الفاظ کے ساتھ سب سے بہتر میچ تلاش کرنا
-        let best = results[0];
-        let bestScore = -1;
-        for (const item of results) {
-          const hay = `${item.trackName || ""} ${item.artistName || ""} ${item.collectionName || ""}`.toLowerCase();
-          let score = 0;
-          for (const t of terms) {
-            if (hay.includes(t)) score += 2;
-          }
-          if (score > bestScore) {
-            bestScore = score;
-            best = item;
-          }
-        }
+        const pickedIndex = prevIdx % results.length;
+        songQueryCursor.set(qKey, pickedIndex + 1);
+        const picked = results[pickedIndex];
 
-        const artworkUrl = best.artworkUrl100
-          ? String(best.artworkUrl100).replace("100x100bb", "600x600bb")
+        const artworkUrl = picked.artworkUrl100
+          ? String(picked.artworkUrl100).replace("100x100bb", "600x600bb")
           : null;
-        const durationSec = Math.round(Number(best.trackTimeMillis || 0) / 1000);
+        const durationSec = Math.round(Number(picked.trackTimeMillis || 0) / 1000);
         const durText =
           durationSec > 0
             ? `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, "0")}`
             : "Music Track";
 
         const lines = [
-          "🎶 *MUSIC TRACK DETAILS*",
-          `• *Track:* ${best.trackName || cleanQuery}`,
-          `• *Artist:* ${best.artistName || "Unknown"}`,
-          `• *Album:* ${best.collectionName || "Single"}`,
+          "🎶 *MUSIC TRACK DETAILS* 🎶",
+          `• *Track:* ${picked.trackName || cleanQuery}`,
+          `• *Artist:* ${picked.artistName || "Unknown"}`,
+          `• *Album:* ${picked.collectionName || "Single"}`,
           `• *Length:* ${durText}`,
-          best.releaseDate ? `• *Released:* ${String(best.releaseDate).slice(0, 10)}` : "",
-          best.trackViewUrl ? `• *Full Track Link:* ${best.trackViewUrl}` : "",
+          picked.releaseDate ? `• *Released:* ${String(picked.releaseDate).slice(0, 10)}` : "",
+          picked.trackViewUrl ? `• *Full Track Link:* ${picked.trackViewUrl}` : "",
         ].filter(Boolean);
 
         let audioBuffer = null;
-        if (best.previewUrl) {
+        if (picked.previewUrl) {
           try {
-            const aResp = await fetch(best.previewUrl);
+            const aResp = await fetch(picked.previewUrl);
             if (aResp.ok) {
               const arr = await aResp.arrayBuffer();
               const buf = Buffer.from(arr);
@@ -698,7 +698,7 @@ async function executeSearchOrMusic(result) {
   }
 
   if (provider === "play" || provider === "song" || provider === "music" || provider === "ytsearch") {
-    return fetchMatchedMusicTrack(query);
+    return fetchFreshMusicTrack(query);
   }
 
   if (provider === "lyrics") {
@@ -786,6 +786,23 @@ async function sendFunnyDontHackSequence(sock, chatId, msg) {
     },
     { quoted: msg }
   );
+}
+
+function resolveKickTarget(msg, quotedMsg, mentionedJids, rawArgs) {
+  if (quotedMsg?.key?.participant) {
+    const num = normalizeJidUser(quotedMsg.key.participant);
+    if (num) return { jid: quotedMsg.key.participant, num };
+  }
+  if (Array.isArray(mentionedJids) && mentionedJids.length > 0) {
+    const targetJid = mentionedJids[0];
+    const num = normalizeJidUser(targetJid);
+    if (num) return { jid: targetJid, num };
+  }
+  const phoneDigits = normalizePhone(rawArgs);
+  if (phoneDigits.length >= 7) {
+    return { jid: `${phoneDigits}@s.whatsapp.net`, num: phoneDigits };
+  }
+  return null;
 }
 
 async function sendLocalAudioFile(sock, chatId, fileName, msg, ptt = false) {
@@ -972,7 +989,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           await sock.sendPresenceUpdate("composing", chatId).catch(() => {});
         }
 
-        const { text, hasMedia, mediaType, quotedMsg } = extractTextAndMedia(msg);
+        const { text, hasMedia, mediaType, quotedMsg, mentionedJids } = extractTextAndMedia(msg);
         if (!text.trim() && !hasMedia) continue;
 
         const trimmedText = text.trim();
@@ -1026,6 +1043,40 @@ async function attachSocketEvents(sock, cleanNumber) {
         if (parsedDirect) {
           const cmdEmoji = COMMAND_REACTIONS[parsedDirect.command] || "⚡";
           await sendReactionEmoji(sock, chatId, msg.key, cmdEmoji);
+
+          if (parsedDirect.command === "kick") {
+            if (!isGroup) {
+              await sock.sendMessage(chatId, { text: "🚫 یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              continue;
+            }
+            if (!isAdmin && !isOwner) {
+              await sock.sendMessage(chatId, { text: "❌ صرف گروپ ایڈمن یا اونر ممبر کو کک کر سکتا ہے۔" }, { quoted: msg });
+              continue;
+            }
+            const target = resolveKickTarget(msg, quotedMsg, mentionedJids, parsedDirect.rawArgs);
+            if (!target) {
+              await sock.sendMessage(chatId, { text: "🚫 ممبر کے میسج کا ریپلائی کریں یا مینشن کر کے `.kick` / `.k` لکھیں۔" }, { quoted: msg });
+              continue;
+            }
+            if (typeof sock.groupParticipantsUpdate === "function") {
+              await sock.groupParticipantsUpdate(chatId, [target.jid], "remove").catch(() => {});
+              await sock.sendMessage(
+                chatId,
+                { text: `🚫 *KICKED:* @${target.num} کو گروپ سے نکال دیا گیا ہے۔`, mentions: [target.jid] },
+                { quoted: msg }
+              );
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "sticker") {
+            await processMediaCommand(sock, chatId, msg, {
+              tool: "s",
+              quotedMsg,
+              mediaType,
+            });
+            continue;
+          }
 
           if (parsedDirect.command === "react") {
             const targetKey = quotedMsg?.key || msg.key;
