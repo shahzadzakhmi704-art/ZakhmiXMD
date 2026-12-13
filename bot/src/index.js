@@ -80,7 +80,6 @@ const URDU_SARAIKI_POETRY_LIST = [
   "✨ *شہزاد زخمی 007* ✨\n\nزخم بھر وی جان تے نشان رہ جاندے نے\nکچھ رشتے ٹٹ وی جان تے ارمان رہ جاندے نے۔ 🖤🌧️",
 ];
 
-// مختصر کمانڈ aliases
 const SHORT_COMMAND_ALIASES = {
   m: "menu",
   k: "kick",
@@ -370,7 +369,6 @@ async function convertBufferWithFfmpeg(inputBuffer, inExt, outExt, extraArgs = [
   }
 }
 
-// صرف اصلی WebP کنورژن (ffmpeg یا sharp)؛ اگر دستیاب نہ ہو تو null تاکہ خالی ڈبہ نہ بنے
 async function createRealStickerWebp(inputBuffer, mediaKind) {
   try {
     const webp = await convertBufferWithFfmpeg(
@@ -445,17 +443,9 @@ async function processMediaCommand(sock, chatId, msg, result) {
     if (stickerBuf) {
       await sock.sendMessage(chatId, { sticker: stickerBuf }, { quoted: msg });
     } else if (downloaded.kind === "video") {
-      await sock.sendMessage(
-        chatId,
-        { video: buf, caption: "🎬 ویڈیو اسٹیکر کنورٹر (`ffmpeg`) سرور پر نہیں ہے، اس لیے ویڈیو بھیجی گئی ہے۔" },
-        { quoted: msg }
-      );
+      await sock.sendMessage(chatId, { video: buf }, { quoted: msg });
     } else {
-      await sock.sendMessage(
-        chatId,
-        { image: buf, caption: "🖼️ خالی ڈبے سے بچنے کے لیے اصل تصویر بھیجی گئی ہے۔" },
-        { quoted: msg }
-      );
+      await sock.sendMessage(chatId, { image: buf }, { quoted: msg });
     }
     return;
   }
@@ -551,8 +541,8 @@ async function openViewOnceMedia(sock, chatId, msg, quotedMsg) {
   }
 }
 
-function isValidAudioBytes(buf) {
-  if (!buf || !Buffer.isBuffer(buf) || buf.byteLength < 4096) return false;
+function isValidFullAudioBuffer(buf) {
+  if (!buf || !Buffer.isBuffer(buf) || buf.byteLength < 65536) return false;
   const headerAscii = buf.slice(0, 64).toString("utf8").trim().toLowerCase();
   if (headerAscii.startsWith("<!doctype") || headerAscii.startsWith("<html") || headerAscii.startsWith("{")) {
     return false;
@@ -560,11 +550,61 @@ function isValidAudioBytes(buf) {
   return true;
 }
 
-// ہر بار مختلف/تازہ گانا لانے کے لیے (بار بار پرانا ایک ہی نتیجہ نہ آئے)
+// عوامی مکمل آڈیو کیٹلاگ (Internet Archive) سے مکمل گانے کی فائل ڈاؤن لوڈ کرنے کی کوشش
+async function tryDownloadFullAudioFromArchive(searchTerm) {
+  try {
+    const q = encodeURIComponent(`${searchTerm} mediatype:audio`);
+    const apiUrl = `https://archive.org/advancedsearch.php?q=${q}&fl[]=identifier,title&rows=6&page=1&output=json`;
+    const resp = await fetch(apiUrl);
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    const docs = Array.isArray(data?.response?.docs) ? data.response.docs : [];
+
+    for (const doc of docs) {
+      if (!doc?.identifier) continue;
+      const metaUrl = `https://archive.org/metadata/${encodeURIComponent(doc.identifier)}`;
+      const mResp = await fetch(metaUrl);
+      if (!mResp.ok) continue;
+      const meta = await mResp.json();
+      const files = Array.isArray(meta?.files) ? meta.files : [];
+      const audioFile = files.find((f) => {
+        const name = String(f?.name || "").toLowerCase();
+        const size = Number(f?.size || 0);
+        return (name.endsWith(".mp3") || name.endsWith(".ogg") || name.endsWith(".m4a")) && size > 200000;
+      });
+      if (!audioFile?.name) continue;
+
+      const dlUrl = `https://archive.org/download/${encodeURIComponent(
+        doc.identifier
+      )}/${encodeURIComponent(audioFile.name)}`;
+      const aResp = await fetch(dlUrl);
+      if (!aResp.ok) continue;
+      const buf = Buffer.from(await aResp.arrayBuffer());
+      if (isValidFullAudioBuffer(buf)) {
+        return {
+          buffer: buf,
+          mimetype: audioFile.name.toLowerCase().endsWith(".ogg") ? "audio/ogg" : "audio/mpeg",
+        };
+      }
+    }
+  } catch {
+    // ignore archive error
+  }
+  return null;
+}
+
+// پورا گانا + پک + ڈیٹیل (بغیر کسی لنک کے)
 async function fetchFreshMusicTrack(query) {
   const cleanQuery = String(query || "").trim();
   const qKey = cleanQuery.toLowerCase();
   const prevIdx = songQueryCursor.get(qKey) || 0;
+
+  let trackName = cleanQuery;
+  let artistName = "Unknown Artist";
+  let albumName = "Single";
+  let durText = "Full Track";
+  let releaseDate = "";
+  let artworkUrl = null;
 
   try {
     const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
@@ -579,55 +619,41 @@ async function fetchFreshMusicTrack(query) {
         songQueryCursor.set(qKey, pickedIndex + 1);
         const picked = results[pickedIndex];
 
-        const artworkUrl = picked.artworkUrl100
+        trackName = picked.trackName || cleanQuery;
+        artistName = picked.artistName || "Unknown Artist";
+        albumName = picked.collectionName || "Single";
+        releaseDate = picked.releaseDate ? String(picked.releaseDate).slice(0, 10) : "";
+        artworkUrl = picked.artworkUrl100
           ? String(picked.artworkUrl100).replace("100x100bb", "600x600bb")
           : null;
+
         const durationSec = Math.round(Number(picked.trackTimeMillis || 0) / 1000);
-        const durText =
-          durationSec > 0
-            ? `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, "0")}`
-            : "Music Track";
-
-        const lines = [
-          "🎶 *MUSIC TRACK DETAILS* 🎶",
-          `• *Track:* ${picked.trackName || cleanQuery}`,
-          `• *Artist:* ${picked.artistName || "Unknown"}`,
-          `• *Album:* ${picked.collectionName || "Single"}`,
-          `• *Length:* ${durText}`,
-          picked.releaseDate ? `• *Released:* ${String(picked.releaseDate).slice(0, 10)}` : "",
-          picked.trackViewUrl ? `• *Full Track Link:* ${picked.trackViewUrl}` : "",
-        ].filter(Boolean);
-
-        let audioBuffer = null;
-        if (picked.previewUrl) {
-          try {
-            const aResp = await fetch(picked.previewUrl);
-            if (aResp.ok) {
-              const arr = await aResp.arrayBuffer();
-              const buf = Buffer.from(arr);
-              if (isValidAudioBytes(buf)) {
-                audioBuffer = buf;
-              }
-            }
-          } catch {
-            // ignore audio fetch failure
-          }
+        if (durationSec > 0) {
+          durText = `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, "0")}`;
         }
-
-        return {
-          text: lines.join("\n"),
-          imageUrl: artworkUrl,
-          audioBuffer,
-          audioMimetype: "audio/mp4",
-        };
       }
     }
   } catch {
-    // ignore error
+    // ignore search error
   }
 
+  const fullAudio = await tryDownloadFullAudioFromArchive(`${trackName} ${artistName}`);
+
+  const lines = [
+    "🎶 *SONG DETAILS* 🎶",
+    `• *Track:* ${trackName}`,
+    `• *Artist:* ${artistName}`,
+    `• *Album:* ${albumName}`,
+    `• *Duration:* ${durText}`,
+    releaseDate ? `• *Released:* ${releaseDate}` : "",
+    fullAudio ? "• *Audio:* Full Track Attached" : "• *Audio:* Full audio unavailable on public source",
+  ].filter(Boolean);
+
   return {
-    text: `🎵 *${cleanQuery}* کے لیے کوئی میوزک ٹریک نہیں ملا۔ براہِ مہربانی گانے کا نام درست لکھیں۔`,
+    text: lines.join("\n"),
+    imageUrl: artworkUrl,
+    audioBuffer: fullAudio?.buffer || null,
+    audioMimetype: fullAudio?.mimetype || "audio/mpeg",
   };
 }
 
@@ -1305,13 +1331,13 @@ async function attachSocketEvents(sock, cleanNumber) {
             await sock.sendMessage(chatId, { text: out.text, contextInfo: buildForwardedChannelContext() }, { quoted: msg });
           }
 
-          if (out.audioBuffer && isValidAudioBytes(out.audioBuffer) && typeof sock.sendMessage === "function") {
+          if (out.audioBuffer && isValidFullAudioBuffer(out.audioBuffer) && typeof sock.sendMessage === "function") {
             await sock
               .sendMessage(
                 chatId,
                 {
                   audio: out.audioBuffer,
-                  mimetype: out.audioMimetype || "audio/mp4",
+                  mimetype: out.audioMimetype || "audio/mpeg",
                   ptt: false,
                   contextInfo: buildForwardedChannelContext(),
                 },
