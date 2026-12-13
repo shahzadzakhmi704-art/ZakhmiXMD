@@ -10,6 +10,14 @@ fs.mkdirSync(YT_TEMP_DIR, { recursive: true });
 
 const ytQueryCursor = new Map();
 
+function withTimeout(promise, ms, label = "Request timed out") {
+  let timerId;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => reject(new Error(label)), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timerId));
+}
+
 function isValidAudioBuffer(buf, minBytes = 12288) {
   if (!buf || !Buffer.isBuffer(buf) || buf.byteLength < minBytes) return false;
   const head = buf.slice(0, 64).toString("utf8").trim().toLowerCase();
@@ -21,10 +29,63 @@ function isValidAudioBuffer(buf, minBytes = 12288) {
 
 function formatDuration(sec) {
   const total = Math.max(0, Math.floor(Number(sec || 0)));
-  if (!total) return "Live / Track";
+  if (!total) return "Track";
   const m = Math.floor(total / 60);
   const s = total % 60;
   return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+async function convertToMp3IfPossible(inputBuffer, inExt = "m4a") {
+  const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const inPath = path.join(YT_TEMP_DIR, `in_${id}.${inExt}`);
+  const outPath = path.join(YT_TEMP_DIR, `out_${id}.mp3`);
+  fs.writeFileSync(inPath, inputBuffer);
+  try {
+    await execFileAsync(
+      "ffmpeg",
+      ["-y", "-i", inPath, "-vn", "-acodec", "libmp3lame", "-ab", "128k", outPath],
+      { timeout: 30000 }
+    );
+    if (fs.existsSync(outPath) && fs.statSync(outPath).size >= 12288) {
+      return { buffer: fs.readFileSync(outPath), mimetype: "audio/mpeg" };
+    }
+  } catch {
+    // ffmpeg not installed or conversion failed; return original valid audio buffer
+  } finally {
+    fs.rmSync(inPath, { force: true });
+    fs.rmSync(outPath, { force: true });
+  }
+  return {
+    buffer: inputBuffer,
+    mimetype: inExt === "mp3" ? "audio/mpeg" : "audio/mp4",
+  };
+}
+
+async function downloadAudioFromUrl(url, timeoutMs = 15000) {
+  if (!url || typeof url !== "string") return null;
+  try {
+    const resp = await withTimeout(
+      fetch(url, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        },
+      }),
+      timeoutMs,
+      "Audio stream timeout"
+    );
+    if (!resp.ok) return null;
+    const contentType = String(resp.headers.get("content-type") || "").toLowerCase();
+    if (contentType.includes("text/html") || contentType.includes("application/json")) {
+      return null;
+    }
+    const buf = Buffer.from(await resp.arrayBuffer());
+    if (!isValidAudioBuffer(buf, 12288)) return null;
+    const ext = contentType.includes("mpeg") || contentType.includes("mp3") ? "mp3" : "m4a";
+    return await convertToMp3IfPossible(buf, ext);
+  } catch {
+    return null;
+  }
 }
 
 async function searchYouTubeCandidates(query) {
@@ -80,13 +141,17 @@ async function searchYouTubeCandidates(query) {
   // 2) Fallback: scrape YouTube search results page directly
   try {
     const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQuery)}`;
-    const resp = await fetch(searchUrl, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9",
-      },
-    });
+    const resp = await withTimeout(
+      fetch(searchUrl, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+          "Accept-Language": "en-US,en;q=0.9",
+        },
+      }),
+      12000,
+      "YouTube search timeout"
+    );
     if (resp.ok) {
       const html = await resp.text();
       const match = html.match(/var ytInitialData = (\{.*?\});<\/script>/);
@@ -196,25 +261,70 @@ async function downloadYouTubeAudioBuffer(candidate) {
   return null;
 }
 
+async function fetchFallbackAudioTrack(query, preferredTitle = "") {
+  const terms = [preferredTitle, query].map((s) => String(s || "").trim()).filter(Boolean);
+
+  for (const term of terms) {
+    try {
+      const apiUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&entity=song&limit=1`;
+      const resp = await withTimeout(fetch(apiUrl), 10000, "Music fallback timeout");
+      if (!resp.ok) continue;
+      const json = await resp.json();
+      const item = Array.isArray(json?.results) ? json.results[0] : null;
+      if (!item?.previewUrl) continue;
+
+      const dl = await downloadAudioFromUrl(item.previewUrl, 15000);
+      if (dl?.buffer) {
+        return {
+          title: item.trackName || preferredTitle || query,
+          channel: item.artistName || "Music Track",
+          duration: item.trackTimeMillis ? formatDuration(Math.floor(item.trackTimeMillis / 1000)) : "Track",
+          imageUrl: item.artworkUrl100 ? String(item.artworkUrl100).replace("100x100bb", "600x600bb") : null,
+          audioBuffer: dl.buffer,
+          audioMimetype: dl.mimetype || "audio/mpeg",
+          sourceLabel: "Music Audio",
+        };
+      }
+    } catch {
+      // try next term
+    }
+  }
+
+  return null;
+}
+
 async function fetchYouTubeSongTrack(query) {
   const cleanQuery = String(query || "").trim();
   const key = cleanQuery.toLowerCase();
   const prevIdx = ytQueryCursor.get(key) || 0;
 
   const candidates = await searchYouTubeCandidates(cleanQuery);
-  const picked =
-    candidates.length > 0 ? candidates[prevIdx % candidates.length] : null;
+  const picked = candidates.length > 0 ? candidates[prevIdx % candidates.length] : null;
   if (candidates.length > 0) {
     ytQueryCursor.set(key, prevIdx + 1);
   }
 
-  const audio = picked ? await downloadYouTubeAudioBuffer(picked) : null;
+  let audio = picked ? await downloadYouTubeAudioBuffer(picked) : null;
+  let fallbackMeta = null;
 
-  const title = picked?.title || cleanQuery;
-  const channel = picked?.channel || "YouTube";
+  if (!audio) {
+    fallbackMeta = await fetchFallbackAudioTrack(cleanQuery, picked?.title || "");
+    if (fallbackMeta?.audioBuffer) {
+      audio = {
+        buffer: fallbackMeta.audioBuffer,
+        mimetype: fallbackMeta.audioMimetype,
+        sourceLabel: fallbackMeta.sourceLabel,
+      };
+    }
+  }
+
+  const title = picked?.title || fallbackMeta?.title || cleanQuery;
+  const channel = picked?.channel || fallbackMeta?.channel || "YouTube";
   const duration =
     picked?.durationLabel ||
-    (picked?.durationSec ? formatDuration(picked.durationSec) : "Track");
+    (picked?.durationSec ? formatDuration(picked.durationSec) : null) ||
+    fallbackMeta?.duration ||
+    "Track";
 
   const lines = [
     "🎵 *YOUTUBE SONG* 🎵",
@@ -226,7 +336,7 @@ async function fetchYouTubeSongTrack(query) {
 
   return {
     text: lines.join("\n"),
-    imageUrl: picked?.thumbnail || null,
+    imageUrl: picked?.thumbnail || fallbackMeta?.imageUrl || null,
     audioBuffer: audio?.buffer || null,
     audioMimetype: audio?.mimetype || "audio/mpeg",
   };
