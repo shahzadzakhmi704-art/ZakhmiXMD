@@ -1,33 +1,19 @@
 FROM node:20-bookworm-slim
 
-ENV NODE_ENV=production
-ENV PORT=8080
-ENV TZ=Asia/Karachi
-
-# اسٹیکرز، آڈیو کنورژن اور yt-dlp کے لیے ضروری سسٹم پیکجز انسٹال کریں
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg \
-    python3 \
-    python3-pip \
-    ca-certificates \
-    tzdata \
-    && rm -rf /var/lib/apt/lists/*
-
-# yt-dlp انسٹال اور اپڈیٹ رکھیں
-RUN python3 -m pip install --no-cache-dir --break-system-packages -U yt-dlp
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ffmpeg python3 curl ca-certificates \
+  && curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
+  && chmod a+rx /usr/local/bin/yt-dlp \
+  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# پہلے package.json (اور موجود ہو تو package-lock.json) کاپی کر کے ڈیپینڈنسیز انسٹال کریں
 COPY package*.json ./
-RUN npm install --omit=dev --no-audit --no-fund
+RUN npm ci --omit=dev || npm install --omit=dev
 
-# باقی پروجیکٹ فائلز کاپی کریں
 COPY . .
 
-# سیشنز اور ٹمپریری فولڈرز یقینی بنائیں
-RUN mkdir -p /app/sessions /tmp/shahzad-007-media /tmp/shahzad-007-yt
+ENV NODE_ENV=production
+ENV PORT=8080
 
-EXPOSE 8080
-
-CMD ["npm", "start"]
+CMD ["node", "index.js"]
