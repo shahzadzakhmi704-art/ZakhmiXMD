@@ -2105,111 +2105,255 @@ function createWebServer() {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Shahzad Zakhmi 007 — WhatsApp Pairing</title>
+  <title>SHAHZAD ZAKHMI 007 — SHAHZAD MD</title>
   <style>
     * { box-sizing: border-box; }
     body {
       margin: 0;
       min-height: 100vh;
-      font-family: Arial, sans-serif;
-      background: radial-gradient(circle at top, #172554, #070b16 70%);
-      color: #f8fafc;
+      font-family: "Courier New", Courier, monospace;
+      background-color: #030704;
+      background-image:
+        linear-gradient(rgba(0, 255, 102, 0.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 255, 102, 0.05) 1px, transparent 1px),
+        radial-gradient(circle at top, rgba(0, 255, 102, 0.14), #030704 70%);
+      background-size: 28px 28px, 28px 28px, 100% 100%;
+      color: #dcfce7;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 20px;
+      padding: 18px;
     }
-    .card {
+    .panel {
       width: 100%;
-      max-width: 430px;
-      background: #11182e;
-      border: 1px solid rgba(56, 189, 248, 0.28);
-      border-radius: 20px;
-      padding: 26px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      max-width: 480px;
+      background: rgba(6, 15, 10, 0.92);
+      border: 1px solid rgba(0, 255, 102, 0.45);
+      box-shadow: 0 0 28px rgba(0, 255, 102, 0.16), inset 0 0 18px rgba(0, 255, 102, 0.05);
+      border-radius: 18px;
+      padding: 24px;
     }
-    .badge {
+    .header-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    .logo-svg {
+      width: 58px;
+      height: 58px;
+      flex-shrink: 0;
+      filter: drop-shadow(0 0 8px rgba(0, 255, 102, 0.45));
+    }
+    .tag {
       display: inline-block;
-      padding: 4px 10px;
+      padding: 3px 10px;
       border-radius: 999px;
-      background: rgba(37, 99, 235, 0.24);
-      border: 1px solid rgba(56, 189, 248, 0.35);
-      color: #7dd3fc;
+      border: 1px solid rgba(0, 255, 102, 0.45);
+      background: rgba(0, 255, 102, 0.09);
+      color: #00ff66;
       font-size: 11px;
       font-weight: bold;
-      margin-bottom: 10px;
+      letter-spacing: 1px;
+      margin-bottom: 6px;
     }
-    h1 { margin: 0 0 6px; font-size: 22px; color: #ffffff; }
-    p { margin: 0 0 18px; color: #94a3b8; font-size: 13px; line-height: 1.5; }
-    input {
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      color: #00ff66;
+      text-shadow: 0 0 10px rgba(0, 255, 102, 0.35);
+    }
+    .sub {
+      margin: 4px 0 0;
+      color: #86efac;
+      font-size: 12px;
+    }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin: 16px 0;
+    }
+    .stat-box {
+      background: rgba(2, 10, 5, 0.88);
+      border: 1px solid rgba(0, 255, 102, 0.25);
+      border-radius: 10px;
+      padding: 10px 8px;
+      text-align: center;
+    }
+    .stat-label {
+      font-size: 10px;
+      color: #86efac;
+      text-transform: uppercase;
+    }
+    .stat-val {
+      font-size: 14px;
+      font-weight: bold;
+      color: #00ff66;
+      margin-top: 4px;
+    }
+    .form-row {
+      display: grid;
+      grid-template-columns: 112px 1fr;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    select, input {
       width: 100%;
-      padding: 13px 15px;
-      border-radius: 12px;
-      border: 1px solid rgba(148, 163, 184, 0.32);
-      background: #090e1c;
-      color: #fff;
-      font-size: 15px;
-      margin-bottom: 14px;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(0, 255, 102, 0.35);
+      background: #020905;
+      color: #00ff66;
+      font-family: inherit;
+      font-size: 14px;
       outline: none;
     }
-    input:focus { border-color: #38bdf8; }
-    .btn-primary {
+    select:focus, input:focus {
+      border-color: #00ff66;
+      box-shadow: 0 0 10px rgba(0, 255, 102, 0.22);
+    }
+    .btn-pair {
       width: 100%;
       padding: 13px;
-      border: 0;
-      border-radius: 12px;
-      background: linear-gradient(90deg, #2563eb, #0284c7);
-      color: #fff;
+      border: 1px solid #00ff66;
+      border-radius: 10px;
+      background: rgba(0, 255, 102, 0.16);
+      color: #00ff66;
+      font-family: inherit;
       font-weight: bold;
-      font-size: 15px;
-      cursor: pointer;
-    }
-    .btn-primary:disabled { opacity: 0.65; cursor: not-allowed; }
-    .result {
-      margin-top: 18px;
-      padding: 14px;
-      border-radius: 12px;
-      background: #090e1c;
-      border: 1px solid rgba(56, 189, 248, 0.25);
       font-size: 14px;
-      word-break: break-word;
+      cursor: pointer;
+      text-transform: uppercase;
+      letter-spacing: 1px;
     }
-    .code-row {
+    .btn-pair:hover {
+      background: rgba(0, 255, 102, 0.26);
+    }
+    .btn-pair:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .result {
+      margin-top: 14px;
+      padding: 14px;
+      border-radius: 10px;
+      background: #020905;
+      border: 1px solid rgba(0, 255, 102, 0.35);
+      font-size: 13px;
+    }
+    .code-line {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
       margin-top: 8px;
     }
-    .code {
+    .code-val {
       font-size: 22px;
       font-weight: bold;
       letter-spacing: 3px;
-      color: #38bdf8;
+      color: #00ff66;
     }
     .btn-copy {
-      padding: 9px 14px;
-      border-radius: 10px;
-      border: 1px solid rgba(56, 189, 248, 0.5);
-      background: rgba(56, 189, 248, 0.16);
-      color: #e0f2fe;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid #00ff66;
+      background: rgba(0, 255, 102, 0.14);
+      color: #00ff66;
+      font-family: inherit;
       font-weight: bold;
-      font-size: 13px;
+      font-size: 12px;
       cursor: pointer;
-      white-space: nowrap;
     }
-    .err { color: #fca5a5; }
+    .err {
+      color: #f87171;
+    }
+    .footer-links {
+      margin-top: 16px;
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .channel-btn {
+      flex: 1;
+      min-width: 180px;
+      text-align: center;
+      text-decoration: none;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(250, 204, 21, 0.65);
+      background: rgba(250, 204, 21, 0.12);
+      color: #fde047;
+      font-weight: bold;
+      font-size: 12px;
+    }
+    .refresh-btn {
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(0, 255, 102, 0.35);
+      background: rgba(0, 255, 102, 0.08);
+      color: #86efac;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
-  <div class="card">
-    <div class="badge">⚡ SHAHZAD XMD • PAIR PORTAL</div>
-    <h1>Shahzad Zakhmi 007</h1>
-    <p>Enter WhatsApp number with country code (e.g. 923256326517)</p>
-    <input id="phone" type="tel" autocomplete="off" placeholder="923256326517" />
-    <button id="btn" type="button" class="btn-primary">Generate Pairing Code</button>
+  <div class="panel">
+    <div class="header-row">
+      <svg class="logo-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M12 18L22 28L32 14L42 28L52 18L48 34H16L12 18Z" fill="#facc15" stroke="#eab308" stroke-width="2"/>
+        <path d="M32 34C21 34 15 41 15 51C15 56 22 59 32 59C42 59 49 56 49 51C49 41 43 34 32 34Z" fill="#06140b" stroke="#00ff66" stroke-width="2.4"/>
+        <path d="M21 46H29L27 50H22L21 46ZM35 46H43L42 50H37L35 46Z" fill="#00ff66"/>
+        <path d="M25 54H39" stroke="#00ff66" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+      <div>
+        <div class="tag">NEON MATRIX • BAILEYS ENGINE</div>
+        <h1>SHAHZAD ZAKHMI 007</h1>
+        <p class="sub">SHAHZAD MD — WhatsApp Pairing Portal</p>
+      </div>
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat-box">
+        <div class="stat-label">API Status</div>
+        <div id="stApi" class="stat-val">CHECKING</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Sessions</div>
+        <div id="stSessions" class="stat-val">0</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Commands</div>
+        <div id="stCmds" class="stat-val">${getMenuCommandCount()}</div>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <select id="cc" aria-label="Country Code">
+        <option value="92" selected>🇵🇰 +92</option>
+        <option value="91">🇮🇳 +91</option>
+        <option value="971">🇦🇪 +971</option>
+        <option value="966">🇸🇦 +966</option>
+        <option value="1">🇺🇸 +1</option>
+        <option value="44">🇬🇧 +44</option>
+      </select>
+      <input id="phone" type="tel" autocomplete="off" placeholder="3256326517 or 923256326517" />
+    </div>
+
+    <button id="btn" type="button" class="btn-pair">⚡ Generate Pairing Code</button>
     <div id="out" class="result" style="display:none;"></div>
+
+    <div class="footer-links">
+      <a class="channel-btn" href="https://whatsapp.com/channel/0029VbEKCPj0gcfIJkc5XE3Z" target="_blank" rel="noopener noreferrer">
+        👑 Join WhatsApp Channel
+      </a>
+      <button id="refreshBtn" type="button" class="refresh-btn">↻ Refresh Status</button>
+    </div>
   </div>
+
   <script>
     let latestPairCode = "";
 
@@ -2249,13 +2393,43 @@ function createWebServer() {
       out.innerHTML = htmlContent;
     }
 
-    async function pairNow() {
+    async function refreshHealth() {
+      const stApi = document.getElementById("stApi");
+      const stSessions = document.getElementById("stSessions");
+      const stCmds = document.getElementById("stCmds");
+      try {
+        const r = await fetch("/health");
+        const j = await r.json();
+        if (stApi) stApi.textContent = r.ok && j.status === "ok" ? "ONLINE" : "DEGRADED";
+        if (stSessions) stSessions.textContent = String(j.connectedSessions ?? 0);
+        if (stCmds && j.totalCommands) stCmds.textContent = String(j.totalCommands);
+      } catch {
+        if (stApi) stApi.textContent = "OFFLINE";
+      }
+    }
+
+    function buildFullPhone() {
+      const ccEl = document.getElementById("cc");
       const phoneEl = document.getElementById("phone");
+      const cc = ccEl ? String(ccEl.value || "").replace(/[^0-9]/g, "") : "92";
+      const raw = phoneEl && typeof phoneEl.value === "string" ? phoneEl.value.replace(/[^0-9]/g, "") : "";
+      if (!raw) return "";
+      if (raw.startsWith(cc) && raw.length >= 10) return raw;
+      if (raw.startsWith("0") && raw.length >= 10) return cc + raw.slice(1);
+      return cc + raw;
+    }
+
+    async function pairNow() {
       const btn = document.getElementById("btn");
-      const phone = phoneEl && typeof phoneEl.value === "string" ? phoneEl.value.trim() : "";
+      const phone = buildFullPhone();
+
+      if (phone.length < 8 || phone.length > 15) {
+        showOutput("<span class='err'>Error: Enter a valid phone number with country code (8-15 digits).</span>");
+        return;
+      }
 
       latestPairCode = "";
-      showOutput("Requesting pairing code...");
+      showOutput("Requesting WhatsApp pairing code for +" + phone + "...");
       if (btn) btn.disabled = true;
 
       let timer = null;
@@ -2282,7 +2456,7 @@ function createWebServer() {
           const errMsg = data.message || data.error || ("HTTP " + res.status);
           showOutput("<span class='err'>Error: " + errMsg + "</span>");
         } else if (data.alreadyLinked) {
-          showOutput("Status: Already connected ✓");
+          showOutput("Status: Already connected ✓ (+" + phone + ")");
         } else {
           const codeVal = String(data.code || data.pairingCode || "").trim();
           if (!codeVal) {
@@ -2290,9 +2464,9 @@ function createWebServer() {
           } else {
             latestPairCode = codeVal;
             showOutput(
-              "<div>Pairing Code:</div>" +
-              "<div class='code-row'>" +
-                "<span id='codeText' class='code'></span>" +
+              "<div>Pairing Code for +" + phone + ":</div>" +
+              "<div class='code-line'>" +
+                "<span id='codeText' class='code-val'></span>" +
                 "<button id='copyBtn' type='button' class='btn-copy'>Copy Code</button>" +
               "</div>"
             );
@@ -2302,6 +2476,7 @@ function createWebServer() {
             if (copyBtn) copyBtn.addEventListener("click", copyLatestCode);
           }
         }
+        refreshHealth();
       } catch (e) {
         const msg = e && e.name === "AbortError"
           ? "Request timed out after 25s. Please try again."
@@ -2313,18 +2488,24 @@ function createWebServer() {
       }
     }
 
-    function bindPairButton() {
+    function initPage() {
       const btn = document.getElementById("btn");
       if (btn && !btn.dataset.bound) {
         btn.dataset.bound = "1";
         btn.addEventListener("click", pairNow);
       }
+      const refreshBtn = document.getElementById("refreshBtn");
+      if (refreshBtn && !refreshBtn.dataset.bound) {
+        refreshBtn.dataset.bound = "1";
+        refreshBtn.addEventListener("click", refreshHealth);
+      }
+      refreshHealth();
     }
 
     if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", bindPairButton);
+      document.addEventListener("DOMContentLoaded", initPage);
     } else {
-      bindPairButton();
+      initPage();
     }
   </script>
 </body>
