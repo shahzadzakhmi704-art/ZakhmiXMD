@@ -171,6 +171,14 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function withTimeout(promise, ms, label = "Operation timed out") {
+  let timerId;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => reject(new Error(label)), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timerId));
+}
+
 function normalizePhone(input) {
   return String(input || "").replace(/[^0-9]/g, "");
 }
@@ -1560,8 +1568,8 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
   if (wantCode) {
     const now = Date.now();
     const lastReq = pairRateLimit.get(cleanNumber) || 0;
-    if (now - lastReq < 15000) {
-      throw new Error("Please wait 15 seconds before requesting another pairing code for this number.");
+    if (now - lastReq < 10000) {
+      throw new Error("Please wait 10 seconds before requesting another pairing code for this number.");
     }
     pairRateLimit.set(cleanNumber, now);
   }
@@ -1583,10 +1591,17 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
   }
 
   const sessionDir = path.join(SESSIONS_ROOT, cleanNumber);
+  if (wantCode) {
+    fs.rmSync(sessionDir, { recursive: true, force: true });
+  }
   fs.mkdirSync(sessionDir, { recursive: true });
 
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
-  const { version } = await fetchLatestBaileysVersion();
+  const { version } = await withTimeout(
+    fetchLatestBaileysVersion(),
+    10000,
+    "Could not fetch WhatsApp protocol version in time."
+  );
 
   const sock = makeWASocket({
     version,
@@ -1630,8 +1645,12 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
     return "STARTED";
   }
 
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  const rawCode = await sock.requestPairingCode(cleanNumber);
+  await sleep(1500);
+  const rawCode = await withTimeout(
+    sock.requestPairingCode(cleanNumber),
+    15000,
+    "WhatsApp did not respond with a pairing code in time."
+  );
   const cleanCode = String(rawCode || "").replace(/[^A-Z0-9]/gi, "").toUpperCase();
   if (!cleanCode) {
     throw new Error("WhatsApp did not return a pairing code.");
@@ -1779,19 +1798,21 @@ function createWebServer() {
     <div id="out" class="result" style="display:none;"></div>
   </div>
   <script>
-    function copyCodeValue(codeText) {
-      if (!codeText) return;
+    let latestPairCode = "";
+
+    function copyLatestCode() {
+      if (!latestPairCode) return;
       const done = () => {
         const copyBtn = document.getElementById("copyBtn");
         if (copyBtn) copyBtn.textContent = "Copied ✓";
       };
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(codeText).then(done).catch(() => {
-          fallbackCopy(codeText);
+        navigator.clipboard.writeText(latestPairCode).then(done).catch(() => {
+          fallbackCopy(latestPairCode);
           done();
         });
       } else {
-        fallbackCopy(codeText);
+        fallbackCopy(latestPairCode);
         done();
       }
     }
@@ -1808,65 +1829,90 @@ function createWebServer() {
       document.body.removeChild(ta);
     }
 
+    function showOutput(htmlContent) {
+      const out = document.getElementById("out");
+      if (!out) return;
+      out.style.display = "block";
+      out.innerHTML = htmlContent;
+    }
+
     async function pairNow() {
       const phoneEl = document.getElementById("phone");
-      const phone = (phoneEl && phoneEl.value ? phoneEl.value : "").trim();
-      const out = document.getElementById("out");
       const btn = document.getElementById("btn");
-      out.style.display = "block";
-      out.innerHTML = "Requesting pairing code...";
-      btn.disabled = true;
+      const phone = phoneEl && typeof phoneEl.value === "string" ? phoneEl.value.trim() : "";
 
+      latestPairCode = "";
+      showOutput("Requesting pairing code...");
+      if (btn) btn.disabled = true;
+
+      let timer = null;
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 25000);
+        timer = setTimeout(() => controller.abort(), 25000);
+
         const res = await fetch("/api/pair", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ phone, phoneNumber: phone }),
+          body: JSON.stringify({ phone: phone, phoneNumber: phone }),
           signal: controller.signal
         });
-        clearTimeout(timer);
 
         const rawText = await res.text();
         let data = {};
-        try { data = JSON.parse(rawText); } catch { data = { success: false, message: rawText || "Invalid response" }; }
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = { success: false, message: rawText || "Invalid response from server" };
+        }
 
         if (!res.ok || !data.success) {
-          out.innerHTML = "<span class='err'>Error: " + (data.message || data.error || "Failed") + "</span>";
+          const errMsg = data.message || data.error || ("HTTP " + res.status);
+          showOutput("<span class='err'>Error: " + errMsg + "</span>");
         } else if (data.alreadyLinked) {
-          out.innerHTML = "Status: Already connected ✓";
+          showOutput("Status: Already connected ✓");
         } else {
           const codeVal = String(data.code || data.pairingCode || "").trim();
           if (!codeVal) {
-            out.innerHTML = "<span class='err'>Error: Empty pairing code returned.</span>";
+            showOutput("<span class='err'>Error: Empty pairing code returned.</span>");
           } else {
-            out.innerHTML =
+            latestPairCode = codeVal;
+            showOutput(
               "<div>Pairing Code:</div>" +
               "<div class='code-row'>" +
                 "<span id='codeText' class='code'></span>" +
-                "<button id='copyBtn' type="button" class='btn-copy'>Copy Code</button>" +
-              "</div>";
+                "<button id='copyBtn' type='button' class='btn-copy'>Copy Code</button>" +
+              "</div>"
+            );
             const codeSpan = document.getElementById("codeText");
             const copyBtn = document.getElementById("copyBtn");
             if (codeSpan) codeSpan.textContent = codeVal;
-            if (copyBtn) copyBtn.onclick = function () { copyCodeValue(codeVal); };
+            if (copyBtn) copyBtn.addEventListener("click", copyLatestCode);
           }
         }
       } catch (e) {
         const msg = e && e.name === "AbortError"
-          ? "Request timed out. Check Railway logs or try again."
+          ? "Request timed out after 25s. Please try again."
           : (e && e.message ? e.message : "Network error");
-        out.innerHTML = "<span class='err'>Error: " + msg + "</span>";
+        showOutput("<span class='err'>Error: " + msg + "</span>");
       } finally {
-        btn.disabled = false;
+        if (timer) clearTimeout(timer);
+        if (btn) btn.disabled = false;
       }
     }
 
-    document.addEventListener("DOMContentLoaded", function () {
+    function bindPairButton() {
       const btn = document.getElementById("btn");
-      if (btn) btn.addEventListener("click", pairNow);
-    });
+      if (btn && !btn.dataset.bound) {
+        btn.dataset.bound = "1";
+        btn.addEventListener("click", pairNow);
+      }
+    }
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", bindPairButton);
+    } else {
+      bindPairButton();
+    }
   </script>
 </body>
 </html>`);
@@ -1919,9 +1965,10 @@ function createWebServer() {
         message: "Pairing code generated. Enter it in WhatsApp > Linked Devices.",
       });
     } catch (err) {
+      lastConnectionError = err?.message || String(err);
       return res.status(400).json({
         success: false,
-        message: err.message || "Failed to generate pairing code.",
+        message: err?.message || "Failed to generate pairing code.",
       });
     }
   });
