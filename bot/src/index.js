@@ -20,6 +20,31 @@ const startTime = Date.now();
 const store = new PersistentStore();
 
 const OWNER_DEV_NUMBER = "923256326517";
+const OWNER_ONLY_COMMANDS = new Set([
+  "getfile",
+  "delfile",
+  "status",
+  "health",
+  "setprefix",
+  "fix",
+  "restart",
+  "toggle",
+]);
+
+function getBotMode() {
+  const rawMode = String(store.getState()?.mode || "PUBLIC").toUpperCase();
+  return rawMode === "PRIVATE" ? "PRIVATE" : "PUBLIC";
+}
+
+function setBotMode(nextMode) {
+  const normalized = String(nextMode || "").toUpperCase() === "PRIVATE" ? "PRIVATE" : "PUBLIC";
+  if (typeof store.setMode === "function") {
+    store.setMode(normalized);
+  } else if (store.state) {
+    store.state.mode = normalized;
+  }
+  return normalized;
+}
 
 const activeSockets = new Map();
 const connectedNumbers = new Set();
@@ -179,7 +204,7 @@ async function handleOwnerFileCommand(sock, chatId, msg, command, rawArgs) {
   if (!target) {
     await sock.sendMessage(
       chatId,
-      { text: `📁 استعمال:\n• \`.getfile ytMusic.js\`\n• \`.delfile temp_test.txt\`` },
+      { text: "📁 استعمال:\n• `.getfile ytMusic.js`\n• `.delfile temp_test.txt`" },
       { quoted: msg }
     );
     return;
@@ -266,7 +291,7 @@ function formatUptimeReadable(ms) {
 function buildStyledBotMenu(state) {
   const botTitle = (state?.botName || config.botName || "Shahzad Zakhmi 007").toUpperCase();
   const ownerTitle = (state?.ownerName || config.ownerName || "Shahzad MD").toUpperCase();
-  const modeVal = (state?.mode || "PUBLIC").toLowerCase();
+  const modeVal = getBotMode().toLowerCase();
   const prefixVal = state?.prefix || ".";
   const cmdCount = ALL_100_COMMANDS.length;
   const uptimeStr = formatUptimeReadable(Date.now() - startTime);
@@ -905,14 +930,19 @@ async function handleIncomingMessage({
 }) {
   const senderNum = normalizeJidUser(senderId);
   const state = store.getState();
+  const mode = getBotMode();
 
-  if ((state.mode || "PUBLIC").toUpperCase() === "PRIVATE" && !isOwner) {
+  if (mode === "PRIVATE" && !isOwner) {
     return { handled: true, type: "silent" };
   }
 
   const parsed = parseCommand(text, state.prefix || ".");
   if (!parsed) {
     return { handled: false };
+  }
+
+  if (OWNER_ONLY_COMMANDS.has(parsed.command) && !isOwner) {
+    return { handled: true, type: "silent" };
   }
 
   return execute100Command({
@@ -923,7 +953,7 @@ async function handleIncomingMessage({
     senderId,
     senderNum,
     isGroup,
-    isOwner,
+    isOwner: true,
     isAdmin,
     groupMeta,
     quotedMsg,
@@ -1001,14 +1031,15 @@ async function attachSocketEvents(sock, cleanNumber) {
 
         const senderNum = normalizeJidUser(senderId);
         const isOwner = isAuthorizedOwnerDev(msg, senderNum, cleanNumber);
+        const mode = getBotMode();
 
-        if ((state.mode || "PUBLIC").toUpperCase() === "PRIVATE" && !isOwner) {
+        if (mode === "PRIVATE" && !isOwner) {
           continue;
         }
 
         const cdKey = `${senderNum || chatId}`;
         const nowTs = Date.now();
-        if (nowTs - (userCommandCooldown.get(cdKey) || 0) < 350) continue;
+        if (nowTs - (userCommandCooldown.get(cdKey) || 0) < 250) continue;
         userCommandCooldown.set(cdKey, nowTs);
 
         if (state.toggles?.autoread && typeof sock.readMessages === "function") {
@@ -1174,6 +1205,10 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           if (parsedDirect.command === "antidelete") {
+            if (!isOwner) {
+              await sock.sendMessage(chatId, { text: "❌ یہ سیٹنگ صرف اونر کے لیے ہے۔" }, { quoted: msg });
+              continue;
+            }
             const sub = (parsedDirect.args[0] || "").toLowerCase();
             if (sub === "on") {
               antiDeleteEnabled = true;
@@ -1192,6 +1227,10 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           if (parsedDirect.command === "antilink") {
+            if (!isAdmin && !isOwner) {
+              await sock.sendMessage(chatId, { text: "❌ صرف ایڈمن یا اونر Anti-Link بدل سکتا ہے۔" }, { quoted: msg });
+              continue;
+            }
             const sub = (parsedDirect.args[0] || "").toLowerCase();
             if (sub === "on") {
               antiLinkEnabled = true;
@@ -1210,14 +1249,18 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           if (parsedDirect.command === "mode") {
+            if (!isOwner) {
+              await sock.sendMessage(chatId, { text: "❌ یہ سیٹنگ صرف اونر کے لیے ہے۔" }, { quoted: msg });
+              continue;
+            }
             const sub = (parsedDirect.args[0] || "").toLowerCase();
-            if ((sub === "private" || sub === "public") && typeof store.setMode === "function") {
-              store.setMode(sub.toUpperCase());
-              await sock.sendMessage(chatId, { text: `⚙️ Bot mode اب *${sub.toUpperCase()}* ہو گیا ہے۔` }, { quoted: msg });
+            if (sub === "private" || sub === "public") {
+              const updatedMode = setBotMode(sub);
+              await sock.sendMessage(chatId, { text: `⚙️ Bot mode اب *${updatedMode}* ہو گیا ہے۔` }, { quoted: msg });
             } else {
               await sock.sendMessage(
                 chatId,
-                { text: `⚙️ موجودہ موڈ: *${(state.mode || "PUBLIC").toUpperCase()}*۔ استعمال: \`.mode public/private\`` },
+                { text: `⚙️ موجودہ موڈ: *${getBotMode()}*۔ استعمال: \`.mode public/private\`` },
                 { quoted: msg }
               );
             }
@@ -1697,6 +1740,7 @@ function createWebServer() {
       background: #090e1c;
       border: 1px solid rgba(56, 189, 248, 0.25);
       font-size: 14px;
+      word-break: break-word;
     }
     .code-row {
       display: flex;
@@ -1729,9 +1773,9 @@ function createWebServer() {
   <div class="card">
     <div class="badge">⚡ SHAHZAD XMD • PAIR PORTAL</div>
     <h1>Shahzad Zakhmi 007</h1>
-    <p>Enter WhatsApp number with country code (e.g. 923001234567)</p>
-    <input id="phone" type="tel" autocomplete="off" placeholder="923001234567" />
-    <button id="btn" type="button" class="btn-primary" onclick="pairNow()">Generate Pairing Code</button>
+    <p>Enter WhatsApp number with country code (e.g. 923256326517)</p>
+    <input id="phone" type="tel" autocomplete="off" placeholder="923256326517" />
+    <button id="btn" type="button" class="btn-primary">Generate Pairing Code</button>
     <div id="out" class="result" style="display:none;"></div>
   </div>
   <script>
@@ -1774,11 +1818,16 @@ function createWebServer() {
       btn.disabled = true;
 
       try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 25000);
         const res = await fetch("/api/pair", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ phone, phoneNumber: phone })
+          body: JSON.stringify({ phone, phoneNumber: phone }),
+          signal: controller.signal
         });
+        clearTimeout(timer);
+
         const rawText = await res.text();
         let data = {};
         try { data = JSON.parse(rawText); } catch { data = { success: false, message: rawText || "Invalid response" }; }
@@ -1805,11 +1854,19 @@ function createWebServer() {
           }
         }
       } catch (e) {
-        out.innerHTML = "<span class='err'>Network error: " + (e && e.message ? e.message : "Failed") + "</span>";
+        const msg = e && e.name === "AbortError"
+          ? "Request timed out. Check Railway logs or try again."
+          : (e && e.message ? e.message : "Network error");
+        out.innerHTML = "<span class='err'>Error: " + msg + "</span>";
       } finally {
         btn.disabled = false;
       }
     }
+
+    document.addEventListener("DOMContentLoaded", function () {
+      const btn = document.getElementById("btn");
+      if (btn) btn.addEventListener("click", pairNow);
+    });
   </script>
 </body>
 </html>`);
@@ -1822,7 +1879,7 @@ function createWebServer() {
       botName: st.botName,
       ownerName: st.ownerName,
       version: config.version,
-      mode: st.mode,
+      mode: getBotMode(),
       totalCommands: ALL_100_COMMANDS.length,
       connectedSessions: getConnectedSessionCount(),
       uptimeMs: Date.now() - startTime,
@@ -1832,13 +1889,6 @@ function createWebServer() {
 
   app.post("/api/pair", async (req, res) => {
     try {
-      if (config.pairApiKey) {
-        const provided = String(req.headers["x-api-key"] || "");
-        if (provided !== config.pairApiKey) {
-          return res.status(401).json({ success: false, message: "Unauthorized pairing request." });
-        }
-      }
-
       const rawPhone = req.body?.phoneNumber || req.body?.phone || "";
       const phone = normalizePhone(rawPhone);
       if (phone.length < 8 || phone.length > 15) {
