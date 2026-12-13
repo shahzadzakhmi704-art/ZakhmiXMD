@@ -28,6 +28,7 @@ let lastConnectionError = null;
 let antiDeleteEnabled = true;
 let antiLinkEnabled = false;
 let mePoetryIndex = 0;
+let meOpusIndex = 0;
 
 const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
 const TEMP_ROOT = path.join(os.tmpdir(), "shahzad-007-media");
@@ -37,8 +38,26 @@ fs.mkdirSync(TEMP_ROOT, { recursive: true });
 
 const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
 const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
-const ME_AUDIO = "AUD-20261212-WA0093.opus";
 const SINGLE_MAIL_AUDIO = "AUD-20261212-WA0093.opus";
+
+const ME_OPUS_FILES = [
+  "AUD-20261212-WA0093.opus",
+  "AUD-20261212-WA0094.opus",
+  "AUD-20261212-WA0095.opus",
+  "AUD-20261212-WA0096.opus",
+  "AUD-20261212-WA0097.opus",
+  "AUD-20261212-WA0098.opus",
+  "AUD-20261212-WA0099.opus",
+  "AUD-20261212-WA0100.opus",
+  "AUD-20261212-WA0101.opus",
+  "AUD-20261212-WA0102.opus",
+  "AUD-20261212-WA0103.opus",
+  "AUD-20261212-WA0104.opus",
+  "AUD-20261212-WA0105.opus",
+  "AUD-20261212-WA0106.opus",
+  "AUD-20261212-WA0107.opus",
+  "AUD-20261212-WA0108.opus",
+];
 
 const URDU_SARAIKI_POETRY_LIST = [
   "✨ *شہزاد زخمی 007*\n\nٹُٹ کے وی جو مسکراندے رہندے نے\nاصل وچ اوہو دل دے سب توں زیادہ زخمی ہوندے نے۔ 💔🥀",
@@ -135,7 +154,7 @@ function buildStyledBotMenu(state) {
     "",
     "│ 📜 .menu / .m",
     "│ 👑 .owner",
-    "│ ✨ .me (New Poetry)",
+    "│ ✨ .me (Voice + Poetry)",
     "│ 💌 .mail",
     "│ 🎵 .play / .song <name>",
     "│ 🎨 .s / .sticker",
@@ -155,6 +174,27 @@ function getNextUniquePoetry() {
   const poem = URDU_SARAIKI_POETRY_LIST[mePoetryIndex % URDU_SARAIKI_POETRY_LIST.length];
   mePoetryIndex += 1;
   return poem;
+}
+
+function resolveMediaFilePath(fileName) {
+  const candidates = [
+    path.join(MEDIA_FOLDER, fileName),
+    path.join(__dirname, "bot/media", fileName),
+    path.join(__dirname, "media", fileName),
+    path.join(process.cwd(), "media", fileName),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return candidates[0];
+}
+
+function getNextMeOpusFileName() {
+  const existing = ME_OPUS_FILES.filter((name) => fs.existsSync(resolveMediaFilePath(name)));
+  const pool = existing.length > 0 ? existing : ME_OPUS_FILES;
+  const picked = pool[meOpusIndex % pool.length];
+  meOpusIndex += 1;
+  return picked;
 }
 
 function buildForwardedChannelContext() {
@@ -361,14 +401,20 @@ async function processMediaCommand(sock, chatId, msg, result) {
 
   if (tool === "s" || tool === "sticker" || tool === "as") {
     const stickerBuf = await createStickerBufferSmart(buf, downloaded.kind);
-    if (stickerBuf) {
+    if (stickerBuf && Buffer.isBuffer(stickerBuf) && stickerBuf.length > 0) {
       await sock.sendMessage(chatId, { sticker: stickerBuf }, { quoted: msg });
-    } else if (downloaded.kind === "image") {
-      await sock.sendMessage(chatId, { sticker: buf }, { quoted: msg }).catch(async () => {
-        await sock.sendMessage(chatId, { image: buf, caption: "🎨 Sticker output" }, { quoted: msg });
-      });
+    } else if (downloaded.kind === "video") {
+      await sock.sendMessage(
+        chatId,
+        { video: buf, caption: "🎬 سرور پر WebP اسٹیکر کنورٹر (`ffmpeg`) دستیاب نہیں ہے، اس لیے ویڈیو بھیجی گئی ہے۔" },
+        { quoted: msg }
+      );
     } else {
-      await sock.sendMessage(chatId, { text: "⚠️ سرور پر اسٹیکر کنورٹر دستیاب نہیں ہے۔" }, { quoted: msg });
+      await sock.sendMessage(
+        chatId,
+        { image: buf, caption: "🖼️ سرور پر WebP اسٹیکر کنورٹر (`ffmpeg`/`sharp`) دستیاب نہیں ہے، اس لیے تصویر بھیجی گئی ہے۔" },
+        { quoted: msg }
+      );
     }
     return;
   }
@@ -464,101 +510,149 @@ async function openViewOnceMedia(sock, chatId, msg, quotedMsg) {
   }
 }
 
-async function fetchBestSongTrack(query) {
+function isValidFullAudioBuffer(buf) {
+  if (!buf || !Buffer.isBuffer(buf) || buf.byteLength < 65536) return false;
+  const headerAscii = buf.slice(0, 64).toString("utf8").trim().toLowerCase();
+  if (headerAscii.startsWith("<!doctype") || headerAscii.startsWith("<html") || headerAscii.startsWith("{")) {
+    return false;
+  }
+  return true;
+}
+
+async function fetchFullSongMp3(query) {
   const cleanQuery = String(query || "").trim();
 
-  // 1) Deezer Search (اکثر ٹریکس کے لیے بہترین میچ اور آڈیو)
+  // 1) Internet Archive (مکمل MP3 آڈیو ٹریکس کے لیے)
+  try {
+    const iaUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
+      cleanQuery
+    )}+AND+mediatype%3Aaudio+AND+format%3A%22VBR+MP3%22&fl[]=identifier,title,creator&rows=5&page=1&output=json`;
+    const iaResp = await fetch(iaUrl);
+    if (iaResp.ok) {
+      const iaData = await iaResp.json();
+      const docs = iaData?.response?.docs || [];
+      for (const doc of docs) {
+        if (!doc?.identifier) continue;
+        const metaResp = await fetch(`https://archive.org/metadata/${encodeURIComponent(doc.identifier)}/files`);
+        if (!metaResp.ok) continue;
+        const metaJson = await metaResp.json();
+        const mp3File = (metaJson?.result || []).find(
+          (f) => typeof f?.name === "string" && f.name.toLowerCase().endsWith(".mp3") && Number(f.size || 0) > 200000
+        );
+        if (mp3File?.name) {
+          const directMp3Url = `https://archive.org/download/${encodeURIComponent(doc.identifier)}/${encodeURIComponent(mp3File.name)}`;
+          const dlResp = await fetch(directMp3Url);
+          if (dlResp.ok) {
+            const mp3Buf = Buffer.from(await dlResp.arrayBuffer());
+            if (isValidFullAudioBuffer(mp3Buf)) {
+              return {
+                title: Array.isArray(doc.title) ? doc.title[0] : doc.title || cleanQuery,
+                artist: Array.isArray(doc.creator) ? doc.creator[0] : doc.creator || "Full Audio Track",
+                audioBuffer: mp3Buf,
+                audioUrl: directMp3Url,
+                durationText: "Full Track",
+              };
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore archive error
+  }
+
+  // 2) Jamendo Music API (مفت مکمل گانے / آڈیو)
+  try {
+    const jmUrl = `https://api.jamendo.com/v3.0/tracks/?client_id=56d30c95&format=json&limit=5&audioformat=mp32&search=${encodeURIComponent(
+      cleanQuery
+    )}`;
+    const jmResp = await fetch(jmUrl);
+    if (jmResp.ok) {
+      const jmData = await jmResp.json();
+      const tracks = jmData?.results || [];
+      for (const tr of tracks) {
+        const audioSrc = tr?.audio || tr?.audiodownload;
+        if (!audioSrc) continue;
+        const aResp = await fetch(audioSrc);
+        if (aResp.ok) {
+          const buf = Buffer.from(await aResp.arrayBuffer());
+          if (isValidFullAudioBuffer(buf)) {
+            const sec = Number(tr.duration || 0);
+            const durStr = sec > 0 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}` : "Full Track";
+            return {
+              title: tr.name || cleanQuery,
+              artist: tr.artist_name || "Unknown Artist",
+              imageUrl: tr.album_image || tr.image || null,
+              audioBuffer: buf,
+              audioUrl: audioSrc,
+              durationText: durStr,
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore jamendo error
+  }
+
+  return null;
+}
+
+async function fetchSongResultWithoutShortPreview(query) {
+  const cleanQuery = String(query || "").trim();
+  const fullTrack = await fetchFullSongMp3(cleanQuery);
+  if (fullTrack) {
+    return {
+      text: [
+        "🎶 *FULL SONG READY*",
+        `• *Track:* ${fullTrack.title}`,
+        `• *Artist:* ${fullTrack.artist}`,
+        `• *Duration:* ${fullTrack.durationText}`,
+        fullTrack.audioUrl ? `• *Download/Stream:* ${fullTrack.audioUrl}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      imageUrl: fullTrack.imageUrl || null,
+      audioBuffer: fullTrack.audioBuffer,
+      audioMimetype: "audio/mpeg",
+    };
+  }
+
+  // اگر ڈائریکٹ مکمل MP3 نہ ملے تو 30 سیکنڈ کی خراب/آدھی آڈیو بھیجنے کے بجائے گانے کی تفصیل اور لنک دیں
   try {
     const dzResp = await fetch(
-      `https://api.deezer.com/search?q=${encodeURIComponent(cleanQuery)}&limit=5`
+      `https://api.deezer.com/search?q=${encodeURIComponent(cleanQuery)}&limit=3`
     );
     if (dzResp.ok) {
       const dzData = await dzResp.json();
-      const tracks = Array.isArray(dzData?.data) ? dzData.data : [];
-      if (tracks.length > 0) {
-        const picked = tracks[Math.floor(Math.random() * Math.min(2, tracks.length))];
-        const durationSec = Number(picked.duration || 0);
-        const minStr = `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, "0")}`;
-        const lines = [
-          "🎶 *SONG / TRACK DETAILS*",
-          `• *Track:* ${picked.title || cleanQuery}`,
-          `• *Artist:* ${picked.artist?.name || "Unknown"}`,
-          `• *Album:* ${picked.album?.title || "Single"}`,
-          durationSec ? `• *Duration:* ${minStr}` : "",
-          picked.link ? `• *Link:* ${picked.link}` : "",
-        ].filter(Boolean);
-
-        let audioBuffer = null;
-        if (picked.preview) {
-          try {
-            const aResp = await fetch(picked.preview);
-            if (aResp.ok) {
-              const ab = await aResp.arrayBuffer();
-              if (ab.byteLength > 0) audioBuffer = Buffer.from(ab);
-            }
-          } catch {
-            // ignore audio fetch error
-          }
-        }
-
+      const first = dzData?.data?.[0];
+      if (first) {
+        const sec = Number(first.duration || 0);
+        const durStr = sec > 0 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}` : "Full";
         return {
-          text: lines.join("\n"),
-          imageUrl: picked.album?.cover_xl || picked.album?.cover_big || null,
-          audioBuffer,
-          audioUrl: picked.preview || null,
+          text: [
+            "🎵 *SONG FOUND (Full Track Info)*",
+            `• *Track:* ${first.title || cleanQuery}`,
+            `• *Artist:* ${first.artist?.name || "Unknown"}`,
+            `• *Album:* ${first.album?.title || "Single"}`,
+            `• *Length:* ${durStr}`,
+            first.link ? `• *Listen Full Track:* ${first.link}` : "",
+            "ℹ️ *Note:* 30-second incomplete preview blocked so you don't get half/broken audio.",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          imageUrl: first.album?.cover_xl || first.album?.cover_big || null,
+          audioBuffer: null,
         };
       }
     }
   } catch {
-    // fallback to iTunes
+    // ignore
   }
 
-  // 2) iTunes Fallback
-  const searchResp = await fetch(
-    `https://itunes.apple.com/search?term=${encodeURIComponent(cleanQuery)}&media=music&limit=5`
-  );
-  if (searchResp.ok) {
-    const searchData = await searchResp.json();
-    const list = Array.isArray(searchData?.results) ? searchData.results : [];
-    const first = list[0];
-    if (first) {
-      const artworkUrl = first.artworkUrl100
-        ? String(first.artworkUrl100).replace("100x100bb", "600x600bb")
-        : null;
-      const lines = [
-        "🎶 *SONG / TRACK DETAILS*",
-        `• *Track:* ${first.trackName || cleanQuery}`,
-        `• *Artist:* ${first.artistName || "Unknown"}`,
-        `• *Album:* ${first.collectionName || "Single"}`,
-        first.releaseDate ? `• *Released:* ${String(first.releaseDate).slice(0, 10)}` : "",
-        first.trackViewUrl ? `• *Link:* ${first.trackViewUrl}` : "",
-      ].filter(Boolean);
-
-      let audioBuffer = null;
-      if (first.previewUrl) {
-        try {
-          const audioResp = await fetch(first.previewUrl);
-          if (audioResp.ok) {
-            const arrBuf = await audioResp.arrayBuffer();
-            if (arrBuf.byteLength > 0) {
-              audioBuffer = Buffer.from(arrBuf);
-            }
-          }
-        } catch {
-          // ignore audio fetch error
-        }
-      }
-
-      return {
-        text: lines.join("\n"),
-        imageUrl: artworkUrl,
-        audioBuffer,
-        audioUrl: first.previewUrl || null,
-      };
-    }
-  }
-
-  return { text: `🎵 No media track found right now for *${cleanQuery}*. Please try another song title.` };
+  return {
+    text: `🎵 *${cleanQuery}* کے لیے مکمل آڈیو ٹریک نہیں ملا۔ براہِ مہربانی گانے کا درست نام لکھ کر دوبارہ کوشش کریں۔`,
+  };
 }
 
 async function executeSearchOrMusic(result) {
@@ -628,7 +722,7 @@ async function executeSearchOrMusic(result) {
   }
 
   if (provider === "play" || provider === "song" || provider === "music" || provider === "ytsearch") {
-    return fetchBestSongTrack(query);
+    return fetchSongResultWithoutShortPreview(query);
   }
 
   if (provider === "lyrics") {
@@ -718,19 +812,6 @@ async function sendFunnyDontHackSequence(sock, chatId, msg) {
   );
 }
 
-function resolveMediaFilePath(fileName) {
-  const candidates = [
-    path.join(MEDIA_FOLDER, fileName),
-    path.join(__dirname, "bot/media", fileName),
-    path.join(__dirname, "media", fileName),
-    path.join(process.cwd(), "media", fileName),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return candidates[0];
-}
-
 async function sendLocalAudioFile(sock, chatId, fileName, msg, ptt = false) {
   if (!fileName || typeof sock.sendMessage !== "function") return false;
   const fullPath = resolveMediaFilePath(fileName);
@@ -740,14 +821,22 @@ async function sendLocalAudioFile(sock, chatId, fileName, msg, ptt = false) {
   }
 
   const fileBuffer = fs.readFileSync(fullPath);
-  const isMp3 = fileName.toLowerCase().endsWith(".mp3");
+  if (!fileBuffer || fileBuffer.byteLength < 100) {
+    await sock.sendMessage(chatId, { text: `⚠️ Audio file is empty: ${fileName}` }, { quoted: msg });
+    return false;
+  }
+
+  const lower = fileName.toLowerCase();
+  const isMp3 = lower.endsWith(".mp3");
+  const isOpusOrOgg = lower.endsWith(".opus") || lower.endsWith(".ogg");
+  const mimetype = isMp3 ? "audio/mpeg" : isOpusOrOgg ? "audio/ogg; codecs=opus" : "audio/mp4";
 
   await sock.sendMessage(
     chatId,
     {
       audio: fileBuffer,
-      mimetype: isMp3 ? "audio/mpeg" : "audio/ogg; codecs=opus",
-      ptt: isMp3 ? false : Boolean(ptt),
+      mimetype,
+      ptt: isOpusOrOgg ? true : Boolean(ptt),
     },
     { quoted: msg }
   );
@@ -974,12 +1063,13 @@ async function attachSocketEvents(sock, cleanNumber) {
               { text: getNextUniquePoetry(), contextInfo: buildForwardedChannelContext() },
               { quoted: msg }
             );
-            await sendLocalAudioFile(sock, chatId, ME_AUDIO, msg, false);
+            const nextOpus = getNextMeOpusFileName();
+            await sendLocalAudioFile(sock, chatId, nextOpus, msg, true);
             continue;
           }
 
           if (parsedDirect.command === "mail") {
-            await sendLocalAudioFile(sock, chatId, SINGLE_MAIL_AUDIO, msg, false);
+            await sendLocalAudioFile(sock, chatId, SINGLE_MAIL_AUDIO, msg, true);
             continue;
           }
 
@@ -1144,7 +1234,7 @@ async function attachSocketEvents(sock, cleanNumber) {
         }
 
         if (result.type === "audio") {
-          if (result.audio && typeof sock.sendMessage === "function") {
+          if (result.audio && Buffer.isBuffer(result.audio) && result.audio.byteLength > 100 && typeof sock.sendMessage === "function") {
             await sock.sendMessage(
               chatId,
               {
@@ -1188,26 +1278,13 @@ async function attachSocketEvents(sock, cleanNumber) {
             await sock.sendMessage(chatId, { text: out.text, contextInfo: buildForwardedChannelContext() }, { quoted: msg });
           }
 
-          if (out.audioBuffer && typeof sock.sendMessage === "function") {
+          if (out.audioBuffer && isValidFullAudioBuffer(out.audioBuffer) && typeof sock.sendMessage === "function") {
             await sock
               .sendMessage(
                 chatId,
                 {
                   audio: out.audioBuffer,
-                  mimetype: "audio/mp4",
-                  ptt: false,
-                  contextInfo: buildForwardedChannelContext(),
-                },
-                { quoted: msg }
-              )
-              .catch(() => {});
-          } else if (out.audioUrl && typeof sock.sendMessage === "function") {
-            await sock
-              .sendMessage(
-                chatId,
-                {
-                  audio: { url: out.audioUrl },
-                  mimetype: "audio/mp4",
+                  mimetype: out.audioMimetype || "audio/mpeg",
                   ptt: false,
                   contextInfo: buildForwardedChannelContext(),
                 },
