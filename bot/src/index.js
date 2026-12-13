@@ -541,8 +541,8 @@ async function openViewOnceMedia(sock, chatId, msg, quotedMsg) {
   }
 }
 
-function isValidFullAudioBuffer(buf) {
-  if (!buf || !Buffer.isBuffer(buf) || buf.byteLength < 65536) return false;
+function isValidAudioBuffer(buf, minBytes = 16384) {
+  if (!buf || !Buffer.isBuffer(buf) || buf.byteLength < minBytes) return false;
   const headerAscii = buf.slice(0, 64).toString("utf8").trim().toLowerCase();
   if (headerAscii.startsWith("<!doctype") || headerAscii.startsWith("<html") || headerAscii.startsWith("{")) {
     return false;
@@ -550,7 +550,6 @@ function isValidFullAudioBuffer(buf) {
   return true;
 }
 
-// عوامی مکمل آڈیو کیٹلاگ (Internet Archive) سے مکمل گانے کی فائل ڈاؤن لوڈ کرنے کی کوشش
 async function tryDownloadFullAudioFromArchive(searchTerm) {
   try {
     const q = encodeURIComponent(`${searchTerm} mediatype:audio`);
@@ -580,10 +579,11 @@ async function tryDownloadFullAudioFromArchive(searchTerm) {
       const aResp = await fetch(dlUrl);
       if (!aResp.ok) continue;
       const buf = Buffer.from(await aResp.arrayBuffer());
-      if (isValidFullAudioBuffer(buf)) {
+      if (isValidAudioBuffer(buf, 65536)) {
         return {
           buffer: buf,
           mimetype: audioFile.name.toLowerCase().endsWith(".ogg") ? "audio/ogg" : "audio/mpeg",
+          sourceLabel: "Full Audio",
         };
       }
     }
@@ -593,7 +593,25 @@ async function tryDownloadFullAudioFromArchive(searchTerm) {
   return null;
 }
 
-// پورا گانا + پک + ڈیٹیل (بغیر کسی لنک کے)
+async function tryDownloadPreviewAudio(previewUrl) {
+  if (!previewUrl) return null;
+  try {
+    const aResp = await fetch(previewUrl);
+    if (!aResp.ok) return null;
+    const buf = Buffer.from(await aResp.arrayBuffer());
+    if (isValidAudioBuffer(buf, 16384)) {
+      return {
+        buffer: buf,
+        mimetype: "audio/mp4",
+        sourceLabel: "Track Audio",
+      };
+    }
+  } catch {
+    // ignore preview fetch error
+  }
+  return null;
+}
+
 async function fetchFreshMusicTrack(query) {
   const cleanQuery = String(query || "").trim();
   const qKey = cleanQuery.toLowerCase();
@@ -605,6 +623,7 @@ async function fetchFreshMusicTrack(query) {
   let durText = "Full Track";
   let releaseDate = "";
   let artworkUrl = null;
+  let previewUrl = null;
 
   try {
     const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
@@ -623,6 +642,7 @@ async function fetchFreshMusicTrack(query) {
         artistName = picked.artistName || "Unknown Artist";
         albumName = picked.collectionName || "Single";
         releaseDate = picked.releaseDate ? String(picked.releaseDate).slice(0, 10) : "";
+        previewUrl = picked.previewUrl || null;
         artworkUrl = picked.artworkUrl100
           ? String(picked.artworkUrl100).replace("100x100bb", "600x600bb")
           : null;
@@ -637,7 +657,10 @@ async function fetchFreshMusicTrack(query) {
     // ignore search error
   }
 
-  const fullAudio = await tryDownloadFullAudioFromArchive(`${trackName} ${artistName}`);
+  let audioResult = await tryDownloadFullAudioFromArchive(`${trackName} ${artistName}`);
+  if (!audioResult) {
+    audioResult = await tryDownloadPreviewAudio(previewUrl);
+  }
 
   const lines = [
     "🎶 *SONG DETAILS* 🎶",
@@ -646,14 +669,14 @@ async function fetchFreshMusicTrack(query) {
     `• *Album:* ${albumName}`,
     `• *Duration:* ${durText}`,
     releaseDate ? `• *Released:* ${releaseDate}` : "",
-    fullAudio ? "• *Audio:* Full Track Attached" : "• *Audio:* Full audio unavailable on public source",
+    `• *Audio:* ${audioResult ? audioResult.sourceLabel : "Audio unavailable"}`,
   ].filter(Boolean);
 
   return {
     text: lines.join("\n"),
     imageUrl: artworkUrl,
-    audioBuffer: fullAudio?.buffer || null,
-    audioMimetype: fullAudio?.mimetype || "audio/mpeg",
+    audioBuffer: audioResult?.buffer || null,
+    audioMimetype: audioResult?.mimetype || "audio/mp4",
   };
 }
 
@@ -1331,13 +1354,13 @@ async function attachSocketEvents(sock, cleanNumber) {
             await sock.sendMessage(chatId, { text: out.text, contextInfo: buildForwardedChannelContext() }, { quoted: msg });
           }
 
-          if (out.audioBuffer && isValidFullAudioBuffer(out.audioBuffer) && typeof sock.sendMessage === "function") {
+          if (out.audioBuffer && isValidAudioBuffer(out.audioBuffer, 4096) && typeof sock.sendMessage === "function") {
             await sock
               .sendMessage(
                 chatId,
                 {
                   audio: out.audioBuffer,
-                  mimetype: out.audioMimetype || "audio/mpeg",
+                  mimetype: out.audioMimetype || "audio/mp4",
                   ptt: false,
                   contextInfo: buildForwardedChannelContext(),
                 },
