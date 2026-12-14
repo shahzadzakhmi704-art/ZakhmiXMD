@@ -5,38 +5,36 @@ const { execFile } = require("child_process");
 const { promisify } = require("util");
 
 const execFileAsync = promisify(execFile);
-const STICKER_TEMP_ROOT = path.join(os.tmpdir(), "shahzad-007-stickers");
-fs.mkdirSync(STICKER_TEMP_ROOT, { recursive: true });
+const MAX_STICKER_BYTES = 1024 * 1024; // 1MB safety cap
 
-function isValidWebp(buf) {
+function isValidWebpBuffer(buf) {
   return Boolean(
     buf &&
       Buffer.isBuffer(buf) &&
-      buf.length >= 24 &&
+      buf.length >= 16 &&
       buf.subarray(0, 4).toString("ascii") === "RIFF" &&
       buf.subarray(8, 12).toString("ascii") === "WEBP"
   );
 }
 
-async function buildStickerBuffer(mediaBuffer, mediaKind = "image") {
-  if (!mediaBuffer || !Buffer.isBuffer(mediaBuffer) || mediaBuffer.length < 32) {
-    throw new Error("Empty or invalid media buffer");
+async function buildStickerBuffer(inputBuffer, mediaKind = "image") {
+  if (!inputBuffer || !Buffer.isBuffer(inputBuffer) || inputBuffer.length < 32) {
+    throw new Error("Media buffer is empty or invalid.");
   }
 
-  const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const inExt = mediaKind === "video" ? "mp4" : "jpg";
-  const inPath = path.join(STICKER_TEMP_ROOT, `in_${id}.${inExt}`);
-  const outPath = path.join(STICKER_TEMP_ROOT, `out_${id}.webp`);
+  if (isValidWebpBuffer(inputBuffer) && inputBuffer.length <= MAX_STICKER_BYTES) {
+    return inputBuffer;
+  }
 
-  fs.writeFileSync(inPath, mediaBuffer);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sticker-"));
+  const isAnimated = mediaKind === "video" || mediaKind === "gif";
+  const inPath = path.join(tmpDir, isAnimated ? "input.mp4" : "input.img");
+  const outPath = path.join(tmpDir, "output.webp");
 
-  const vfFilter =
-    mediaKind === "video"
-      ? "fps=12,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000"
-      : "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000";
+  try {
+    fs.writeFileSync(inPath, inputBuffer);
 
-  const args =
-    mediaKind === "video"
+    const ffmpegArgs = isAnimated
       ? [
           "-y",
           "-i",
@@ -44,7 +42,7 @@ async function buildStickerBuffer(mediaBuffer, mediaKind = "image") {
           "-t",
           "5",
           "-vf",
-          vfFilter,
+          "fps=12,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
           "-vcodec",
           "libwebp",
           "-lossless",
@@ -52,7 +50,7 @@ async function buildStickerBuffer(mediaBuffer, mediaKind = "image") {
           "-compression_level",
           "4",
           "-q:v",
-          "75",
+          "70",
           "-loop",
           "0",
           "-preset",
@@ -67,7 +65,7 @@ async function buildStickerBuffer(mediaBuffer, mediaKind = "image") {
           "-i",
           inPath,
           "-vf",
-          vfFilter,
+          "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
           "-vcodec",
           "libwebp",
           "-lossless",
@@ -75,27 +73,38 @@ async function buildStickerBuffer(mediaBuffer, mediaKind = "image") {
           "-compression_level",
           "4",
           "-q:v",
-          "85",
+          "80",
           "-loop",
           "0",
           "-preset",
-          "picture",
+          "default",
           "-an",
           "-vsync",
           "0",
           outPath,
         ];
 
-  try {
-    await execFileAsync("ffmpeg", args, { timeout: 30000 });
-    if (!fs.existsSync(outPath)) throw new Error("Sticker file not created");
+    await execFileAsync("ffmpeg", ffmpegArgs, { timeout: 30000 });
+
+    if (!fs.existsSync(outPath)) {
+      throw new Error("FFmpeg did not generate output.webp.");
+    }
+
     const outBuf = fs.readFileSync(outPath);
-    if (!isValidWebp(outBuf)) throw new Error("Generated WebP is invalid");
+    if (!isValidWebpBuffer(outBuf)) {
+      throw new Error("Generated file is not a valid WebP image.");
+    }
+    if (outBuf.length > MAX_STICKER_BYTES) {
+      throw new Error("Generated sticker exceeds maximum size limit.");
+    }
+
     return outBuf;
   } finally {
-    fs.rmSync(inPath, { force: true });
-    fs.rmSync(outPath, { force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
-module.exports = { buildStickerBuffer };
+module.exports = {
+  buildStickerBuffer,
+  isValidWebpBuffer,
+};
