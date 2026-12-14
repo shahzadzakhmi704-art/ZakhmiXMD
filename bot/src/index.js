@@ -15,6 +15,8 @@ const {
 const { handleLiveControlCommand } = require("./liveControl");
 const { getSongTrack } = require("./ytMusic");
 const { buildStickerBuffer } = require("./stickerMaker");
+const { runNewFeaturesIfMatched } = require("./newFeatures");
+const { runExtraToolsIfMatched } = require("./extraTools");
 
 const execFileAsync = promisify(execFile);
 const startTime = Date.now();
@@ -26,8 +28,16 @@ const DEFAULT_CHANNEL_URL = "https://whatsapp.com/channel/0029VbEKCPj0gcfIJkc5XE
 
 const groupWarnings = new Map();
 const afkUsers = new Map();
-const antiLinkEnabledGroups = new Set();
+// Anti-link is ON by default on login/start; groups in disabledGroups are OFF until .on / .antilink on
+let antiLinkAutoEnabled = true;
+const antiLinkDisabledGroups = new Set();
 const antiLinkStrikes = new Map();
+
+function isGroupAntiLinkActive(chatId) {
+  if (!chatId || !chatId.endsWith("@g.us")) return false;
+  if (antiLinkDisabledGroups.has(chatId)) return false;
+  return antiLinkAutoEnabled;
+}
 
 const OWNER_ONLY_COMMANDS = new Set([
   "getfile",
@@ -122,6 +132,8 @@ const SHORT_COMMAND_ALIASES = {
   ht: "hidetag",
   ad: "antidelete",
   al: "antilink",
+  on: "antilink_on",
+  off: "antilink_off",
   md: "mode",
   dh: "hack",
   tomp3: "mp3",
@@ -141,6 +153,10 @@ const SHORT_COMMAND_ALIASES = {
   cd: "countdown",
   rt: "runtime",
   del: "delete",
+  vs: "vsticker",
+  tt: "tiktok",
+  mv: "movie",
+  tr: "translate",
 };
 
 const COMMAND_REACTIONS = {
@@ -156,9 +172,24 @@ const COMMAND_REACTIONS = {
   play: "🎵",
   mp3: "🎧",
   sticker: "🎨",
+  vsticker: "🔊",
   vv: "👁️",
+  movie: "🎬",
+  tiktok: "🎵",
+  yt: "▶️",
+  ig: "📸",
+  weather: "🌤️",
+  wiki: "📚",
+  translate: "🌐",
+  short: "🔗",
+  qr: "📱",
+  password: "🔑",
+  flip: "🙃",
+  define: "📖",
   antidelete: "🛡️",
   antilink: "🔗",
+  antilink_on: "🔒",
+  antilink_off: "🔓",
   mode: "⚙️",
   tagall: "🫦",
   hidetag: "📣",
@@ -236,6 +267,7 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "🗣️", cmd: "say" },
   { emoji: "🧮", cmd: "calc" },
   { emoji: "🔁", cmd: "reverse" },
+  { emoji: "🙃", cmd: "flip" },
   { emoji: "🔠", cmd: "upper" },
   { emoji: "🔡", cmd: "lower" },
   { emoji: "📏", cmd: "length" },
@@ -244,6 +276,9 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "🖼️", cmd: "getpp" },
   { emoji: "🔊", cmd: "tts" },
   { emoji: "⚡", cmd: "react" },
+  { emoji: "📱", cmd: "qr" },
+  { emoji: "🔑", cmd: "password" },
+  { emoji: "📖", cmd: "define" },
   { emoji: "👮", cmd: "admins" },
   { emoji: "👮", cmd: "tagadmin" },
   { emoji: "📣", cmd: "hidetag" },
@@ -273,6 +308,8 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "🛡️", cmd: "ad" },
   { emoji: "🔗", cmd: "antilink" },
   { emoji: "🔗", cmd: "al" },
+  { emoji: "🔒", cmd: "on" },
+  { emoji: "🔓", cmd: "off" },
   { emoji: "🎲", cmd: "dice" },
   { emoji: "🪙", cmd: "coin" },
   { emoji: "🎯", cmd: "roll" },
@@ -293,11 +330,21 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "🖋️", cmd: "shayari" },
   { emoji: "🎨", cmd: "sticker" },
   { emoji: "🎨", cmd: "s" },
+  { emoji: "🔊", cmd: "vsticker" },
+  { emoji: "🔊", cmd: "vs" },
   { emoji: "🎧", cmd: "mp3" },
   { emoji: "👁️", cmd: "vv" },
   { emoji: "🎵", cmd: "play" },
   { emoji: "🎵", cmd: "p" },
   { emoji: "🎶", cmd: "song" },
+  { emoji: "🎬", cmd: "movie" },
+  { emoji: "🎵", cmd: "tiktok" },
+  { emoji: "▶️", cmd: "yt" },
+  { emoji: "📸", cmd: "ig" },
+  { emoji: "🌤️", cmd: "weather" },
+  { emoji: "📚", cmd: "wiki" },
+  { emoji: "🌐", cmd: "translate" },
+  { emoji: "🔗", cmd: "short" },
   { emoji: "⚙️", cmd: "mode" },
   { emoji: "⚙️", cmd: "md" },
   { emoji: "👾", cmd: "hack" },
@@ -520,6 +567,7 @@ function buildStyledBotMenu(state) {
         "say",
         "calc",
         "reverse",
+        "flip",
         "upper",
         "lower",
         "length",
@@ -528,6 +576,9 @@ function buildStyledBotMenu(state) {
         "getpp",
         "tts",
         "react",
+        "qr",
+        "password",
+        "define",
       ]),
       prefixVal
     ),
@@ -563,6 +614,8 @@ function buildStyledBotMenu(state) {
         "ad",
         "antilink",
         "al",
+        "on",
+        "off",
       ]),
       prefixVal
     ),
@@ -590,8 +643,12 @@ function buildStyledBotMenu(state) {
       ]),
       prefixVal
     ),
-    ...formatMenuSection("4. MEDIA & STICKERS", pick(["sticker", "s", "mp3", "vv"]), prefixVal),
-    ...formatMenuSection("5. MUSIC & SEARCH", pick(["play", "p", "song"]), prefixVal),
+    ...formatMenuSection("4. MEDIA & STICKERS", pick(["sticker", "s", "vsticker", "vs", "mp3", "vv"]), prefixVal),
+    ...formatMenuSection(
+      "5. DOWNLOADERS & ONLINE",
+      pick(["play", "p", "song", "movie", "tiktok", "yt", "ig", "weather", "wiki", "translate", "short"]),
+      prefixVal
+    ),
     ...formatMenuSection("6. SYSTEM & PAIR", pick(["mode", "md", "hack", "dh", "status", "fix", "pair", "getfile", "delfile"]), prefixVal),
     `📢 *CHANNEL* : ${channelUrl}`,
     "──────────────────────────────",
@@ -755,15 +812,13 @@ async function fetchGroupMetaSafe(sock, chatId) {
 
 async function handleAntiLinkEnforcement(sock, chatId, msg, senderId, senderNum, text, isSessionSelf) {
   if (!chatId.endsWith("@g.us")) return false;
-  if (!antiLinkEnabledGroups.has(chatId)) return false;
+  if (!isGroupAntiLinkActive(chatId)) return false;
   if (!containsAnyLink(text)) return false;
 
-  // Delete the link message immediately if supported
   if (typeof sock.sendMessage === "function" && msg?.key) {
     await sock.sendMessage(chatId, { delete: msg.key }).catch(() => {});
   }
 
-  // If sent from bot/owner's own session, delete link and warn clearly without kicking own session
   if (isSessionSelf) {
     await sock.sendMessage(chatId, {
       text: [
@@ -797,7 +852,6 @@ async function handleAntiLinkEnforcement(sock, chatId, msg, senderId, senderNum,
     return true;
   }
 
-  // Second link strike: reset counter, kick user from group, and announce clearly in English
   antiLinkStrikes.set(strikeKey, 0);
   let kicked = false;
   if (mentionTarget && typeof sock.groupParticipantsUpdate === "function") {
@@ -1227,46 +1281,72 @@ async function attachSocketEvents(sock, cleanNumber) {
         const trimmedText = text.trim();
         const parsedDirect = parseCommand(trimmedText, state.prefix || ".");
 
-        // Handle .antilink command before anti-link enforcement so user can turn it on/off
-        if (parsedDirect && parsedDirect.command === "antilink") {
+        // Run newFeatures.js (.jid channel/group, .vv, .movie, .tiktok, .vsticker/.vs, .yt, .ig, .weather, .wiki, .translate, .short)
+        const handledByNewFeatures = await runNewFeaturesIfMatched(sock, chatId, msg, trimmedText, state.prefix || ".");
+        if (handledByNewFeatures) continue;
+
+        // Run extraTools.js (.qr, .password, .flip, .define)
+        const handledByExtraTools = await runExtraToolsIfMatched(sock, chatId, msg, trimmedText, state.prefix || ".");
+        if (handledByExtraTools) continue;
+
+        // Handle .on, .off, and .antilink commands before anti-link enforcement
+        if (
+          parsedDirect &&
+          (parsedDirect.command === "antilink" ||
+            parsedDirect.command === "antilink_on" ||
+            parsedDirect.command === "antilink_off")
+        ) {
           const cdKey = `${senderNum || chatId}:${msg.key.id || ""}`;
           if (userCommandCooldown.has(cdKey)) continue;
           userCommandCooldown.set(cdKey, Date.now());
 
-          await sendReactionEmoji(sock, chatId, msg.key, COMMAND_REACTIONS.antilink || "🔗");
+          await sendReactionEmoji(sock, chatId, msg.key, COMMAND_REACTIONS[parsedDirect.command] || "🔗");
           if (!isGroup) {
             await sock.sendMessage(chatId, { text: "❌ Anti-link command only works in groups." }, { quoted: msg });
             continue;
           }
-          const sub = String(parsedDirect.args[0] || "").toLowerCase();
+
+          const sub =
+            parsedDirect.command === "antilink_on"
+              ? "on"
+              : parsedDirect.command === "antilink_off"
+              ? "off"
+              : String(parsedDirect.args[0] || "").toLowerCase();
+
           if (sub === "on" || sub === "enable") {
-            antiLinkEnabledGroups.add(chatId);
+            antiLinkAutoEnabled = true;
+            antiLinkDisabledGroups.delete(chatId);
             await sock.sendMessage(
               chatId,
               {
                 text: [
-                  "🔗 *ANTI-LINK ENABLED*",
-                  "1st link: Link *deleted* + *Warning (1/2)* in English.",
+                  "🔗 *ANTI-LINK ON*",
+                  "Auto-enabled on login/start.",
+                  "1st link: Link *deleted* + *Warning (1/2)*.",
                   "2nd link: Link *deleted* + *Kicked* from group.",
                 ].join("\n"),
               },
               { quoted: msg }
             );
           } else if (sub === "off" || sub === "disable") {
-            antiLinkEnabledGroups.delete(chatId);
-            await sock.sendMessage(chatId, { text: "🔓 *ANTI-LINK DISABLED* for this group." }, { quoted: msg });
-          } else {
-            const active = antiLinkEnabledGroups.has(chatId);
+            antiLinkDisabledGroups.add(chatId);
             await sock.sendMessage(
               chatId,
-              { text: `🔗 *ANTI-LINK STATUS:* *${active ? "ON" : "OFF"}*\nUse: \`.antilink on\` or \`.antilink off\`` },
+              { text: "🔓 *ANTI-LINK OFF* for this group.\nUse `.on` or `.antilink on` to turn it back on." },
+              { quoted: msg }
+            );
+          } else {
+            const active = isGroupAntiLinkActive(chatId);
+            await sock.sendMessage(
+              chatId,
+              { text: `🔗 *ANTI-LINK STATUS:* *${active ? "ON" : "OFF"}*\nUse: \`.on\` or \`.off\` (or \`.antilink on/off\`)` },
               { quoted: msg }
             );
           }
           continue;
         }
 
-        // Enforce Anti-Link (Delete + 1st Warning, Delete + 2nd Kick)
+        // Enforce Anti-Link (Auto-ON on login; Delete + 1st Warning, Delete + 2nd Kick)
         if (isGroup && !parsedDirect) {
           const handledLink = await handleAntiLinkEnforcement(
             sock,
@@ -2318,8 +2398,9 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
       const { connection, lastDisconnect } = update || {};
       if (connection === "open") {
         lastConnectionError = null;
+        antiLinkAutoEnabled = true;
         setSessionStatus(cleanNumber, "open", { lastError: null });
-        console.log(`[ShahzadXMD] WhatsApp linked & open: +${cleanNumber}`);
+        console.log(`[ShahzadXMD] WhatsApp linked & open: +${cleanNumber} (Anti-link auto-enabled)`);
       } else if (connection === "close") {
         if (activeSockets.get(cleanNumber) === sock) {
           activeSockets.delete(cleanNumber);
