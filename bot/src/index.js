@@ -24,6 +24,8 @@ const MAX_CONCURRENT_SESSIONS = Number(process.env.MAX_CONCURRENT_SESSIONS || 10
 const DEFAULT_CHANNEL_JID = "120363431725172035@newsletter";
 const DEFAULT_CHANNEL_URL = "https://whatsapp.com/channel/0029VbEKCPj0gcfIJkc5XE3Z";
 
+const groupWarnings = new Map();
+
 const OWNER_ONLY_COMMANDS = new Set([
   "getfile",
   "delfile",
@@ -34,6 +36,9 @@ const OWNER_ONLY_COMMANDS = new Set([
   "restart",
   "toggle",
   "kickall",
+  "purgewarns",
+  "lock",
+  "unlock",
   "mode",
   "public",
   "private",
@@ -111,12 +116,21 @@ const SHORT_COMMAND_ALIASES = {
   me: "me",
   p: "play",
   tg: "tagall",
+  ht: "hidetag",
   ad: "antidelete",
   al: "antilink",
   md: "mode",
   dh: "hack",
   tomp3: "mp3",
   toaudio: "mp3",
+  q: "quote",
+  ginfo: "info",
+  echo: "say",
+  setname: "gname",
+  setdesc: "gdesc",
+  link: "invite",
+  rev: "reverse",
+  len: "length",
 };
 
 const COMMAND_REACTIONS = {
@@ -132,6 +146,35 @@ const COMMAND_REACTIONS = {
   antilink: "🔗",
   mode: "⚙️",
   tagall: "🫦",
+  hidetag: "📣",
+  admins: "👮",
+  warn: "⚠️",
+  warns: "📋",
+  resetwarn: "✅",
+  purgewarns: "🧹",
+  promote: "⬆️",
+  demote: "⬇️",
+  gname: "✏️",
+  gdesc: "📝",
+  invite: "🔗",
+  lock: "🔒",
+  unlock: "🔓",
+  poll: "📊",
+  pick: "🎯",
+  ship: "💘",
+  rate: "⭐",
+  fact: "💡",
+  joke: "😄",
+  motivate: "🔥",
+  ping: "🏓",
+  time: "🕰️",
+  roll: "🎯",
+  rps: "✊",
+  "8ball": "🎱",
+  reverse: "🔁",
+  upper: "🔠",
+  lower: "🔡",
+  length: "📏",
   hack: "👾",
   kick: "🚫",
   kickall: "🚫",
@@ -143,6 +186,12 @@ const COMMAND_REACTIONS = {
   delfile: "🗑️",
   status: "📊",
   fix: "🔧",
+  quote: "💬",
+  info: "ℹ️",
+  say: "🗣️",
+  calc: "🧮",
+  dice: "🎲",
+  coin: "🪙",
 };
 
 const MENU_COMMAND_ENTRIES = [
@@ -150,9 +199,45 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "📜", cmd: "m" },
   { emoji: "👑", cmd: "owner" },
   { emoji: "✨", cmd: "me" },
+  { emoji: "🏓", cmd: "ping" },
+  { emoji: "🕰️", cmd: "time" },
+  { emoji: "ℹ️", cmd: "info" },
+  { emoji: "💬", cmd: "quote" },
+  { emoji: "🗣️", cmd: "say" },
+  { emoji: "🧮", cmd: "calc" },
+  { emoji: "🎲", cmd: "dice" },
+  { emoji: "🪙", cmd: "coin" },
+  { emoji: "🎯", cmd: "roll" },
+  { emoji: "✊", cmd: "rps" },
+  { emoji: "🎱", cmd: "8ball" },
+  { emoji: "📊", cmd: "poll" },
+  { emoji: "🎯", cmd: "pick" },
+  { emoji: "💘", cmd: "ship" },
+  { emoji: "⭐", cmd: "rate" },
+  { emoji: "💡", cmd: "fact" },
+  { emoji: "😄", cmd: "joke" },
+  { emoji: "🔥", cmd: "motivate" },
+  { emoji: "🔁", cmd: "reverse" },
+  { emoji: "🔠", cmd: "upper" },
+  { emoji: "🔡", cmd: "lower" },
+  { emoji: "📏", cmd: "length" },
   { emoji: "🖼️", cmd: "getpp" },
   { emoji: "🔊", cmd: "tts" },
   { emoji: "⚡", cmd: "react" },
+  { emoji: "👮", cmd: "admins" },
+  { emoji: "📣", cmd: "hidetag" },
+  { emoji: "📣", cmd: "ht" },
+  { emoji: "⚠️", cmd: "warn" },
+  { emoji: "📋", cmd: "warns" },
+  { emoji: "✅", cmd: "resetwarn" },
+  { emoji: "🧹", cmd: "purgewarns" },
+  { emoji: "⬆️", cmd: "promote" },
+  { emoji: "⬇️", cmd: "demote" },
+  { emoji: "✏️", cmd: "gname" },
+  { emoji: "📝", cmd: "gdesc" },
+  { emoji: "🔗", cmd: "invite" },
+  { emoji: "🔒", cmd: "lock" },
+  { emoji: "🔓", cmd: "unlock" },
   { emoji: "🚫", cmd: "kick" },
   { emoji: "🚫", cmd: "k" },
   { emoji: "🚫", cmd: "kickall" },
@@ -178,6 +263,34 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "🔐", cmd: "pair" },
   { emoji: "📄", cmd: "getfile" },
   { emoji: "🗑️", cmd: "delfile" },
+];
+
+const FUN_FACTS = [
+  "شہد وہ واحد قدرتی غذا ہے جو کبھی خراب نہیں ہوتی۔",
+  "آکٹوپس کے تین دل اور نو دماغ ہوتے ہیں۔",
+  "ڈولفن سوتے وقت اپنا آدھا دماغ جاگتا رکھتی ہے۔",
+  "چاند ہر سال زمین سے تقریباً 3.8 سینٹی میٹر دور جا رہا ہے۔",
+  "کیلے ایک طرح سے بیریز (Berries) کی کیٹیگری میں آتے ہیں، جبکہ اسٹرابیری نہیں۔",
+];
+
+const JOKES_LIST = [
+  "ٹیچر: اگر تمہارے پاس 10 روپے ہیں اور دوست 5 روپے مانگے تو کتنے بچیں گے؟ شاگرد: سر، 10 ہی بچیں گے، دوست کو کون دے رہا ہے! 😄",
+  "دوست: یار آج کل کیا چل رہا ہے؟ دوسرا دوست: بس پنکھا اور اے سی، باقی سب تو بند ہے۔ 😂",
+  "مریض: ڈاکٹر صاحب، بھولنے کی بیماری ہو گئی ہے۔ ڈاکٹر: کب سے؟ مریض: کیا کب سے؟ 😅",
+];
+
+const MOTIVATION_LIST = [
+  "محنت کبھی ضائع نہیں جاتی، آج کی چھوٹی کوشش کل کی بڑی کامیابی بنتی ہے۔ 🔥",
+  "ہر مشکل وقت سکھانے کے لیے آتا ہے، ہمت نہ ہاریں اور آگے بڑھتے رہیں۔ 💪",
+  "کامیاب لوگ الگ کام نہیں کرتے، وہ ہر کام کو زیادہ لگن اور تسلسل سے کرتے ہیں۔ ⭐",
+];
+
+const EIGHT_BALL_ANSWERS = [
+  "ہاں، بالکل یقینی ہے۔",
+  "ممکن ہے، وقت کے ساتھ واضح ہو جائے گا۔",
+  "ابھی نہیں کہا جا سکتا، بعد میں پوچھیں۔",
+  "اس کے امکانات بہت اچھے ہیں۔",
+  "فی الحال حالات اس کے حق میں نہیں ہیں۔",
 ];
 
 function getMenuCommandCount() {
@@ -321,11 +434,66 @@ function buildStyledBotMenu(state) {
     `│ 🌐 *MODE*     : ${modeVal}`,
     `│ ⚙️ *PREFIX*   : ${prefixVal}`,
     "",
-    ...formatMenuSection("1. GENERAL & MENU", pick(["menu", "m", "owner", "me", "getpp", "tts", "react"]), prefixVal),
-    ...formatMenuSection("2. GROUP MODERATION", pick(["kick", "k", "kickall", "tagall", "tg", "antidelete", "ad", "antilink", "al"]), prefixVal),
-    ...formatMenuSection("3. MEDIA & STICKERS", pick(["sticker", "s", "mp3", "vv"]), prefixVal),
-    ...formatMenuSection("4. MUSIC & SEARCH", pick(["play", "p", "song"]), prefixVal),
-    ...formatMenuSection("5. SYSTEM & PAIR", pick(["mode", "md", "hack", "dh", "status", "fix", "pair", "getfile", "delfile"]), prefixVal),
+    ...formatMenuSection(
+      "1. GENERAL & TEXT TOOLS",
+      pick([
+        "menu",
+        "m",
+        "owner",
+        "me",
+        "ping",
+        "time",
+        "info",
+        "quote",
+        "say",
+        "calc",
+        "reverse",
+        "upper",
+        "lower",
+        "length",
+        "getpp",
+        "tts",
+        "react",
+      ]),
+      prefixVal
+    ),
+    ...formatMenuSection(
+      "2. GROUP MANAGEMENT",
+      pick([
+        "admins",
+        "hidetag",
+        "ht",
+        "warn",
+        "warns",
+        "resetwarn",
+        "purgewarns",
+        "promote",
+        "demote",
+        "gname",
+        "gdesc",
+        "invite",
+        "lock",
+        "unlock",
+        "kick",
+        "k",
+        "kickall",
+        "tagall",
+        "tg",
+        "antidelete",
+        "ad",
+        "antilink",
+        "al",
+      ]),
+      prefixVal
+    ),
+    ...formatMenuSection(
+      "3. FUN & ENGAGEMENT",
+      pick(["dice", "coin", "roll", "rps", "8ball", "poll", "pick", "ship", "rate", "fact", "joke", "motivate"]),
+      prefixVal
+    ),
+    ...formatMenuSection("4. MEDIA & STICKERS", pick(["sticker", "s", "mp3", "vv"]), prefixVal),
+    ...formatMenuSection("5. MUSIC & SEARCH", pick(["play", "p", "song"]), prefixVal),
+    ...formatMenuSection("6. SYSTEM & PAIR", pick(["mode", "md", "hack", "dh", "status", "fix", "pair", "getfile", "delfile"]), prefixVal),
     `📢 *CHANNEL* : ${channelUrl}`,
     "──────────────────────────────",
   ].join("\n");
@@ -389,6 +557,18 @@ function unwrapViewOnceMessage(messageObj) {
   return messageObj;
 }
 
+function extractQuotedText(quotedMsgObj) {
+  if (!quotedMsgObj || typeof quotedMsgObj !== "object") return "";
+  const m = unwrapViewOnceMessage(quotedMsgObj);
+  return String(
+    m.conversation ||
+      m.extendedTextMessage?.text ||
+      m.imageMessage?.caption ||
+      m.videoMessage?.caption ||
+      ""
+  ).trim();
+}
+
 function extractTextAndMedia(msg) {
   const rawM = msg?.message;
   if (!rawM) return { text: "", hasMedia: false, mediaType: null, quotedMsg: null, mentionedJids: [] };
@@ -446,6 +626,32 @@ function extractTextAndMedia(msg) {
   }
 
   return { text: String(text || ""), hasMedia, mediaType, quotedMsg, mentionedJids };
+}
+
+function resolveTargetJid(quotedMsg, mentionedJids = [], rawArgs = "") {
+  if (Array.isArray(mentionedJids) && mentionedJids.length > 0) {
+    return mentionedJids[0];
+  }
+  if (quotedMsg?.key?.participant) {
+    return quotedMsg.key.participant;
+  }
+  const num = normalizePhone(rawArgs);
+  if (num.length >= 8 && num.length <= 15) {
+    return `${num}@s.whatsapp.net`;
+  }
+  return "";
+}
+
+async function fetchGroupMetaSafe(sock, chatId) {
+  if (!chatId.endsWith("@g.us") || typeof sock.groupMetadata !== "function") return null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const meta = await sock.groupMetadata(chatId);
+      if (meta && Array.isArray(meta.participants)) return meta;
+    } catch {}
+    await sleep(350);
+  }
+  return null;
 }
 
 async function downloadBaileysMediaBuffer(messageObj) {
@@ -599,15 +805,7 @@ async function handleBeautifulTagAll(sock, chatId, msg, rawArgs = "") {
     return;
   }
 
-  let meta = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      meta = await sock.groupMetadata(chatId);
-      if (Array.isArray(meta?.participants) && meta.participants.length > 0) break;
-    } catch {}
-    await sleep(400);
-  }
-
+  const meta = await fetchGroupMetaSafe(sock, chatId);
   const participants = Array.isArray(meta?.participants) ? meta.participants : [];
   const jids = [];
   const lines = [];
@@ -639,6 +837,37 @@ async function handleBeautifulTagAll(sock, chatId, msg, rawArgs = "") {
     .join("\n");
 
   await sock.sendMessage(chatId, { text: tagText, mentions: jids }, { quoted: msg });
+}
+
+async function handleHideTag(sock, chatId, msg, rawArgs = "", quotedMsg = null) {
+  if (!chatId.endsWith("@g.us") || typeof sock.groupMetadata !== "function") {
+    await sock.sendMessage(chatId, { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+    return;
+  }
+  const meta = await fetchGroupMetaSafe(sock, chatId);
+  const participants = Array.isArray(meta?.participants) ? meta.participants : [];
+  const jids = participants.map((p) => p?.id || p?.jid || p?.lid).filter(Boolean);
+
+  if (jids.length === 0) {
+    await sock.sendMessage(chatId, { text: "⚠️ گروپ ممبران نہیں مل سکے۔" }, { quoted: msg });
+    return;
+  }
+
+  const noticeText =
+    String(rawArgs || "").trim() ||
+    extractQuotedText(quotedMsg?.message) ||
+    `📣 *GROUP ANNOUNCEMENT (${String(meta?.subject || "GROUP")})*`;
+
+  await sock.sendMessage(chatId, { text: noticeText, mentions: jids }, { quoted: msg });
+}
+
+function safeEvaluateMath(expr = "") {
+  const cleaned = String(expr || "").replace(/[^0-9+\-*/().%\s]/g, "").trim();
+  if (!cleaned) return null;
+  const fn = new Function(`"use strict"; return (${cleaned});`);
+  const val = fn();
+  if (typeof val !== "number" || !Number.isFinite(val)) return null;
+  return val;
 }
 
 async function processMediaCommand(sock, chatId, msg, result) {
@@ -810,7 +1039,7 @@ async function attachSocketEvents(sock, cleanNumber) {
         if (userCommandCooldown.has(cdKey)) continue;
         userCommandCooldown.set(cdKey, Date.now());
 
-        const { text, hasMedia, mediaType, quotedMsg } = extractTextAndMedia(msg);
+        const { text, hasMedia, mediaType, quotedMsg, mentionedJids } = extractTextAndMedia(msg);
         if (!text.trim() && !hasMedia) continue;
         const trimmedText = text.trim();
         const parsedDirect = parseCommand(trimmedText, state.prefix || ".");
@@ -818,7 +1047,9 @@ async function attachSocketEvents(sock, cleanNumber) {
         if (parsedDirect) {
           if (OWNER_ONLY_COMMANDS.has(parsedDirect.command) && !owner) continue;
 
-          await sendReactionEmoji(sock, chatId, msg.key, COMMAND_REACTIONS[parsedDirect.command] || "⚡");
+          if (!isSessionSelf) {
+            await sendReactionEmoji(sock, chatId, msg.key, COMMAND_REACTIONS[parsedDirect.command] || "⚡");
+          }
 
           if (parsedDirect.command === "mode") {
             const arg = String(parsedDirect.args[0] || "").toLowerCase();
@@ -843,6 +1074,500 @@ async function attachSocketEvents(sock, cleanNumber) {
                 { quoted: msg }
               );
             }
+            continue;
+          }
+
+          if (parsedDirect.command === "ping") {
+            const latencyMs = Math.max(
+              1,
+              Date.now() - Number(msg.messageTimestamp ? Number(msg.messageTimestamp) * 1000 : Date.now())
+            );
+            await sock.sendMessage(
+              chatId,
+              {
+                text: [
+                  "🏓 *PONG! BOT IS ONLINE*",
+                  `⚡ *Speed*   : ${latencyMs} ms`,
+                  `⏱️ *Uptime*  : ${formatUptimeReadable(Date.now() - startTime)}`,
+                  `🌐 *Mode*    : ${getBotMode()}`,
+                ].join("\n"),
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "time") {
+            const nowStr = new Date().toLocaleString("en-PK", { timeZone: "Asia/Karachi" });
+            await sock.sendMessage(chatId, { text: `🕰️ *CURRENT TIME (PKT):*\n*${nowStr}*` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "admins") {
+            if (!isGroup) {
+              await sock.sendMessage(chatId, { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              continue;
+            }
+            const meta = await fetchGroupMetaSafe(sock, chatId);
+            const admins = (meta?.participants || []).filter((p) => p?.admin || p?.isAdmin || p?.isSuperAdmin);
+            const jids = admins.map((p) => p?.id || p?.jid || p?.lid).filter(Boolean);
+            const listLines = jids.map(
+              (jid, idx) => `│ ${idx + 1}. @${String(jid).split("@")[0].split(":")[0]}`
+            );
+            await sock.sendMessage(
+              chatId,
+              {
+                text:
+                  listLines.length > 0
+                    ? `👮 *GROUP ADMINS (${listLines.length})*\n──────────────────────────────\n${listLines.join("\n")}`
+                    : "⚠️ کوئی ایڈمن نہیں ملا۔",
+                mentions: jids,
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "hidetag") {
+            await handleHideTag(sock, chatId, msg, parsedDirect.rawArgs, quotedMsg);
+            continue;
+          }
+
+          if (
+            parsedDirect.command === "warn" ||
+            parsedDirect.command === "warns" ||
+            parsedDirect.command === "resetwarn" ||
+            parsedDirect.command === "purgewarns"
+          ) {
+            if (!isGroup) {
+              await sock.sendMessage(chatId, { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              continue;
+            }
+            if (parsedDirect.command === "purgewarns") {
+              for (const k of Array.from(groupWarnings.keys())) {
+                if (k.startsWith(`${chatId}:`)) groupWarnings.delete(k);
+              }
+              await sock.sendMessage(chatId, { text: "🧹 *ALL GROUP WARNINGS CLEARED.*" }, { quoted: msg });
+              continue;
+            }
+            const targetJid = resolveTargetJid(quotedMsg, mentionedJids, parsedDirect.rawArgs);
+            const targetNum = normalizeJidUser(targetJid || senderId);
+            const mapKey = `${chatId}:${targetNum}`;
+            const currentCount = groupWarnings.get(mapKey) || 0;
+
+            if (parsedDirect.command === "warns") {
+              await sock.sendMessage(
+                chatId,
+                {
+                  text: `📋 *WARNINGS CHECK*\n👤 *User*     : @${targetNum}\n⚠️ *Warnings* : *${currentCount}*`,
+                  mentions: targetJid ? [targetJid] : [],
+                },
+                { quoted: msg }
+              );
+            } else if (parsedDirect.command === "resetwarn") {
+              groupWarnings.set(mapKey, 0);
+              await sock.sendMessage(
+                chatId,
+                {
+                  text: `✅ *WARNINGS RESET*\n👤 *User* : @${targetNum}\nWarnings cleared to *0*.`,
+                  mentions: targetJid ? [targetJid] : [],
+                },
+                { quoted: msg }
+              );
+            } else {
+              const nextCount = currentCount + 1;
+              groupWarnings.set(mapKey, nextCount);
+              const reason = String(parsedDirect.rawArgs || "").replace(/@\S+/g, "").trim() || "Group rule violation";
+              await sock.sendMessage(
+                chatId,
+                {
+                  text: [
+                    "⚠️ *MEMBER WARNING*",
+                    `👤 *User*     : @${targetNum}`,
+                    `📊 *Count*    : *${nextCount}*`,
+                    `📝 *Reason*   : ${reason}`,
+                  ].join("\n"),
+                  mentions: targetJid ? [targetJid] : [],
+                },
+                { quoted: msg }
+              );
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "promote" || parsedDirect.command === "demote") {
+            if (!isGroup || typeof sock.groupParticipantsUpdate !== "function") {
+              await sock.sendMessage(chatId, { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              continue;
+            }
+            const targetJid = resolveTargetJid(quotedMsg, mentionedJids, parsedDirect.rawArgs);
+            if (!targetJid) {
+              await sock.sendMessage(
+                chatId,
+                { text: `❌ کسی ممبر کو مینشن کریں یا اس کے میسج کا ریپلائی کر کے \`.${parsedDirect.command}\` لکھیں۔` },
+                { quoted: msg }
+              );
+              continue;
+            }
+            const action = parsedDirect.command === "promote" ? "promote" : "demote";
+            await sock.groupParticipantsUpdate(chatId, [targetJid], action);
+            await sock.sendMessage(
+              chatId,
+              {
+                text:
+                  action === "promote"
+                    ? `⬆️ *PROMOTED TO ADMIN:* @${normalizeJidUser(targetJid)}`
+                    : `⬇️ *DEMOTED FROM ADMIN:* @${normalizeJidUser(targetJid)}`,
+                mentions: [targetJid],
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "gname") {
+            if (!isGroup || typeof sock.groupUpdateSubject !== "function") {
+              await sock.sendMessage(chatId, { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              continue;
+            }
+            const newSubject = String(parsedDirect.rawArgs || "").trim();
+            if (!newSubject) {
+              await sock.sendMessage(chatId, { text: "❌ نیا نام لکھیں، مثلاً: `.gname Shahzad VIP Group`" }, { quoted: msg });
+              continue;
+            }
+            await sock.groupUpdateSubject(chatId, newSubject);
+            await sock.sendMessage(chatId, { text: `✏️ *GROUP NAME UPDATED:*\n*${newSubject}*` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "gdesc") {
+            if (!isGroup || typeof sock.groupUpdateDescription !== "function") {
+              await sock.sendMessage(chatId, { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              continue;
+            }
+            const newDesc = String(parsedDirect.rawArgs || "").trim();
+            if (!newDesc) {
+              await sock.sendMessage(chatId, { text: "❌ نئی ڈسکرپشن لکھیں، مثلاً: `.gdesc Welcome to our group`" }, { quoted: msg });
+              continue;
+            }
+            await sock.groupUpdateDescription(chatId, newDesc);
+            await sock.sendMessage(chatId, { text: `📝 *GROUP DESCRIPTION UPDATED*` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "invite") {
+            if (!isGroup || typeof sock.groupInviteCode !== "function") {
+              await sock.sendMessage(chatId, { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              continue;
+            }
+            const code = await sock.groupInviteCode(chatId);
+            await sock.sendMessage(
+              chatId,
+              { text: `🔗 *GROUP INVITE LINK*\nhttps://chat.whatsapp.com/${code}` },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "lock" || parsedDirect.command === "unlock") {
+            if (!isGroup || typeof sock.groupSettingUpdate !== "function") {
+              await sock.sendMessage(chatId, { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              continue;
+            }
+            const setting = parsedDirect.command === "lock" ? "announcement" : "not_announcement";
+            await sock.groupSettingUpdate(chatId, setting);
+            await sock.sendMessage(
+              chatId,
+              {
+                text:
+                  parsedDirect.command === "lock"
+                    ? "🔒 *GROUP LOCKED:* Only admins can send messages now."
+                    : "🔓 *GROUP UNLOCKED:* All members can send messages now.",
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "roll") {
+            const maxVal = Math.max(2, Math.min(1000000, Number(parsedDirect.args[0]) || 100));
+            const num = Math.floor(Math.random() * maxVal) + 1;
+            await sock.sendMessage(chatId, { text: `🎯 *RANDOM ROLL (1-${maxVal}):* *${num}*` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "rps") {
+            const choice = String(parsedDirect.args[0] || "").toLowerCase();
+            const valid = ["rock", "paper", "scissors"];
+            if (!valid.includes(choice)) {
+              await sock.sendMessage(chatId, { text: "❌ استعمال کریں: `.rps rock` یا `.rps paper` یا `.rps scissors`" }, { quoted: msg });
+              continue;
+            }
+            const botPick = valid[Math.floor(Math.random() * valid.length)];
+            let outcome = "Draw!";
+            if (
+              (choice === "rock" && botPick === "scissors") ||
+              (choice === "paper" && botPick === "rock") ||
+              (choice === "scissors" && botPick === "paper")
+            ) {
+              outcome = "You Win! 🎉";
+            } else if (choice !== botPick) {
+              outcome = "Bot Wins! 🤖";
+            }
+            await sock.sendMessage(
+              chatId,
+              { text: `✊ *ROCK PAPER SCISSORS*\n👤 *You* : ${choice}\n🤖 *Bot* : ${botPick}\n🏆 *Result* : *${outcome}*` },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "8ball") {
+            const q = String(parsedDirect.rawArgs || "").trim();
+            if (!q) {
+              await sock.sendMessage(chatId, { text: "❌ سوال لکھیں، مثلاً: `.8ball کیا کل بارش ہوگی؟`" }, { quoted: msg });
+              continue;
+            }
+            const ans = EIGHT_BALL_ANSWERS[Math.floor(Math.random() * EIGHT_BALL_ANSWERS.length)];
+            await sock.sendMessage(chatId, { text: `🎱 *MAGIC 8-BALL*\n❓ *Q:* ${q}\n💬 *A:* *${ans}*` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "joke") {
+            const j = JOKES_LIST[Math.floor(Math.random() * JOKES_LIST.length)];
+            await sock.sendMessage(chatId, { text: `😄 *JOKE*\n\n${j}` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "motivate") {
+            const mQuote = MOTIVATION_LIST[Math.floor(Math.random() * MOTIVATION_LIST.length)];
+            await sock.sendMessage(chatId, { text: `🔥 *MOTIVATION*\n\n${mQuote}` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "reverse") {
+            const src = String(parsedDirect.rawArgs || "").trim() || extractQuotedText(quotedMsg?.message);
+            if (!src) {
+              await sock.sendMessage(chatId, { text: "❌ ٹیکسٹ لکھیں، مثلاً: `.reverse Shahzad`" }, { quoted: msg });
+              continue;
+            }
+            const rev = Array.from(src).reverse().join("");
+            await sock.sendMessage(chatId, { text: `🔁 *REVERSED:*\n${rev}` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "upper") {
+            const src = String(parsedDirect.rawArgs || "").trim() || extractQuotedText(quotedMsg?.message);
+            if (!src) {
+              await sock.sendMessage(chatId, { text: "❌ ٹیکسٹ لکھیں، مثلاً: `.upper hello world`" }, { quoted: msg });
+              continue;
+            }
+            await sock.sendMessage(chatId, { text: `🔠 *UPPERCASE:*\n${src.toUpperCase()}` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "lower") {
+            const src = String(parsedDirect.rawArgs || "").trim() || extractQuotedText(quotedMsg?.message);
+            if (!src) {
+              await sock.sendMessage(chatId, { text: "❌ ٹیکسٹ لکھیں، مثلاً: `.lower HELLO WORLD`" }, { quoted: msg });
+              continue;
+            }
+            await sock.sendMessage(chatId, { text: `🔡 *LOWERCASE:*\n${src.toLowerCase()}` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "length") {
+            const src = String(parsedDirect.rawArgs || "").trim() || extractQuotedText(quotedMsg?.message);
+            if (!src) {
+              await sock.sendMessage(chatId, { text: "❌ ٹیکسٹ لکھیں، مثلاً: `.len Shahzad MD`" }, { quoted: msg });
+              continue;
+            }
+            const chars = Array.from(src).length;
+            const words = src.trim().split(/\s+/).length;
+            await sock.sendMessage(
+              chatId,
+              { text: `📏 *TEXT LENGTH*\n🔤 *Characters* : *${chars}*\n📝 *Words*      : *${words}*` },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "poll") {
+            const parts = String(parsedDirect.rawArgs || "")
+              .split("|")
+              .map((x) => x.trim())
+              .filter(Boolean);
+            if (parts.length < 3) {
+              await sock.sendMessage(
+                chatId,
+                { text: "❌ درست فارمیٹ:\n`.poll سوال یہاں لکھیں | آپشن 1 | آپشن 2`" },
+                { quoted: msg }
+              );
+              continue;
+            }
+            const question = parts[0];
+            const options = parts.slice(1, 10);
+            if (typeof sock.sendMessage === "function") {
+              await sock
+                .sendMessage(chatId, { poll: { name: question, values: options, selectableCount: 1 } }, { quoted: msg })
+                .catch(async () => {
+                  const optLines = options.map((o, i) => `${i + 1}. ${o}`).join("\n");
+                  await sock.sendMessage(chatId, { text: `📊 *POLL:* *${question}*\n\n${optLines}` }, { quoted: msg });
+                });
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "pick") {
+            const choices = String(parsedDirect.rawArgs || "")
+              .split(/[|,،]/)
+              .map((x) => x.trim())
+              .filter(Boolean);
+            if (choices.length < 2) {
+              await sock.sendMessage(
+                chatId,
+                { text: "❌ کم از کم دو آپشنز لکھیں، مثلاً: `.pick چائے | کافی | جوس`" },
+                { quoted: msg }
+              );
+              continue;
+            }
+            const picked = choices[Math.floor(Math.random() * choices.length)];
+            await sock.sendMessage(chatId, { text: `🎯 *PICKED CHOICE:*\n*${picked}*` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "ship") {
+            if (!isGroup) {
+              await sock.sendMessage(chatId, { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              continue;
+            }
+            const meta = await fetchGroupMetaSafe(sock, chatId);
+            const jids = (meta?.participants || []).map((p) => p?.id || p?.jid || p?.lid).filter(Boolean);
+            if (jids.length < 2) {
+              await sock.sendMessage(chatId, { text: "⚠️ گروپ میں کم از کم 2 ممبران ہونے چاہئیں۔" }, { quoted: msg });
+              continue;
+            }
+            const first = jids[Math.floor(Math.random() * jids.length)];
+            let second = jids[Math.floor(Math.random() * jids.length)];
+            if (second === first && jids.length > 1) {
+              second = jids[(jids.indexOf(first) + 1) % jids.length];
+            }
+            const pct = Math.floor(Math.random() * 61) + 40;
+            await sock.sendMessage(
+              chatId,
+              {
+                text: `💘 *GROUP MATCHMAKER*\n@${normalizeJidUser(first)} ❤️ @${normalizeJidUser(second)}\n✨ *Compatibility:* *${pct}%*`,
+                mentions: [first, second],
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "rate") {
+            const topic = String(parsedDirect.rawArgs || "").trim() || "This";
+            const score = Math.floor(Math.random() * 10) + 1;
+            await sock.sendMessage(
+              chatId,
+              { text: `⭐ *RATING*\n📌 *Topic* : ${topic}\n💯 *Score* : *${score}/10*` },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "fact") {
+            const fact = FUN_FACTS[Math.floor(Math.random() * FUN_FACTS.length)];
+            await sock.sendMessage(chatId, { text: `💡 *DID YOU KNOW?*\n\n${fact}` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "quote") {
+            const qText = extractQuotedText(quotedMsg?.message);
+            if (!qText) {
+              await sock.sendMessage(
+                chatId,
+                { text: "❌ کسی ٹیکسٹ میسج کا ریپلائی کر کے `.q` یا `.quote` لکھیں۔" },
+                { quoted: msg }
+              );
+            } else {
+              await sock.sendMessage(
+                chatId,
+                { text: `💬 *QUOTED TEXT*\n\n${qText}` },
+                { quoted: msg }
+              );
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "info") {
+            let memberCount = "N/A";
+            let chatTitle = isGroup ? "Group Chat" : "Private Chat";
+            if (isGroup) {
+              const meta = await fetchGroupMetaSafe(sock, chatId);
+              if (meta?.subject) chatTitle = meta.subject;
+              if (Array.isArray(meta?.participants)) memberCount = String(meta.participants.length);
+            }
+            await sock.sendMessage(
+              chatId,
+              {
+                text: [
+                  "ℹ️ *CHAT & BOT INFO*",
+                  "",
+                  `📌 *Title*   : ${chatTitle}`,
+                  `🆔 *Chat ID* : ${chatId}`,
+                  isGroup ? `👥 *Members* : ${memberCount}` : "",
+                  `🌐 *Mode*    : ${getBotMode()}`,
+                  `⏱️ *Uptime*  : ${formatUptimeReadable(Date.now() - startTime)}`,
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "say") {
+            const sayText = String(parsedDirect.rawArgs || "").trim();
+            if (!sayText) {
+              await sock.sendMessage(
+                chatId,
+                { text: "❌ کچھ لکھیں، مثلاً: `.say السلام علیکم`" },
+                { quoted: msg }
+              );
+            } else {
+              await sock.sendMessage(chatId, { text: sayText }, { quoted: msg });
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "calc") {
+            const ans = safeEvaluateMath(parsedDirect.rawArgs);
+            if (ans === null) {
+              await sock.sendMessage(
+                chatId,
+                { text: "❌ درست حساب لکھیں، مثلاً: `.calc (25 + 15) * 2`" },
+                { quoted: msg }
+              );
+            } else {
+              await sock.sendMessage(
+                chatId,
+                { text: `🧮 *CALCULATOR*\n\n*Expr:* ${parsedDirect.rawArgs}\n*Ans :* *${ans}*` },
+                { quoted: msg }
+              );
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "dice") {
+            const roll = Math.floor(Math.random() * 6) + 1;
+            await sock.sendMessage(chatId, { text: `🎲 *DICE ROLL:* *${roll}*` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "coin") {
+            const side = Math.random() < 0.5 ? "HEADS" : "TAILS";
+            await sock.sendMessage(chatId, { text: `🪙 *COIN FLIP:* *${side}*` }, { quoted: msg });
             continue;
           }
 
