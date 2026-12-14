@@ -60,6 +60,7 @@ const sessionLocksByPhone = new Map();
 const pairRateLimit = new Map();
 const userCommandCooldown = new Map();
 const antilinkWarnings = new Map();
+const welcomeSentOnLogin = new Set();
 
 let lastConnectionError = null;
 let meOpusIndex = 0;
@@ -104,6 +105,8 @@ const SHORT_COMMAND_ALIASES = {
   dh: "hack",
   ar: "autoreact",
   wl: "welcome",
+  tomp3: "mp3",
+  toaudio: "mp3",
 };
 
 const COMMAND_REACTIONS = {
@@ -112,6 +115,7 @@ const COMMAND_REACTIONS = {
   me: "✨",
   song: "🎶",
   play: "🎵",
+  mp3: "🎧",
   sticker: "🎨",
   vv: "👁️",
   antidelete: "🛡️",
@@ -161,6 +165,7 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "🔗", cmd: "al" },
   { emoji: "🎨", cmd: "sticker" },
   { emoji: "🎨", cmd: "s" },
+  { emoji: "🎧", cmd: "mp3" },
   { emoji: "👁️", cmd: "vv" },
   { emoji: "🎵", cmd: "play" },
   { emoji: "🎵", cmd: "p" },
@@ -315,6 +320,24 @@ function formatUptimeReadable(ms) {
   return `${h}h ${m}m ${s}s`;
 }
 
+function formatDurationSec(sec) {
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n <= 0) return "N/A";
+  const total = Math.floor(n);
+  const mins = Math.floor(total / 60);
+  const rem = total % 60;
+  return `${mins}:${String(rem).padStart(2, "0")}`;
+}
+
+function formatViewsCount(views) {
+  const n = Number(views);
+  if (!Number.isFinite(n) || n < 0) return "N/A";
+  if (n >= 1000000000) return `${(n / 1000000000).toFixed(1)}B`;
+  if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
+  return String(n);
+}
+
 function formatMenuSection(title, cmds, prefixVal) {
   return [
     `─────── ⸨ ✦ ${title} ✦ ⸩ ───────`,
@@ -367,7 +390,7 @@ function buildStyledBotMenu(state) {
       pick(["kick", "k", "kickall", "tagall", "tg", "antidelete", "ad", "antilink", "al"]),
       prefixVal
     ),
-    ...formatMenuSection("3. MEDIA & STICKERS", pick(["sticker", "s", "vv"]), prefixVal),
+    ...formatMenuSection("3. MEDIA & STICKERS", pick(["sticker", "s", "mp3", "vv"]), prefixVal),
     ...formatMenuSection("4. MUSIC & SEARCH", pick(["play", "p", "song"]), prefixVal),
     ...formatMenuSection(
       "5. SYSTEM & PAIR",
@@ -558,6 +581,66 @@ async function processMediaCommand(sock, chatId, msg, result) {
   }
 }
 
+async function convertQuotedVideoToMp3(sock, chatId, msg, quotedMsg) {
+  const candidates = [quotedMsg?.message, msg?.message].filter(Boolean);
+  let vidDownloaded = null;
+
+  for (const mObj of candidates) {
+    const unwrapped = unwrapViewOnceMessage(mObj);
+    if (unwrapped?.videoMessage) {
+      const got = await downloadBaileysMediaBuffer(unwrapped);
+      if (got && got.buffer && got.buffer.length > 100) {
+        vidDownloaded = got;
+        break;
+      }
+    }
+  }
+
+  if (!vidDownloaded) {
+    await sock.sendMessage(
+      chatId,
+      { text: "❌ کسی ویڈیو کا ریپلائی کر کے `.mp3` لکھیں۔" },
+      { quoted: msg }
+    );
+    return;
+  }
+
+  const workDir = fs.mkdtempSync(path.join(TEMP_ROOT, "tomp3-"));
+  const inVid = path.join(workDir, "input.mp4");
+  const outMp3 = path.join(workDir, "output.mp3");
+
+  try {
+    fs.writeFileSync(inVid, vidDownloaded.buffer);
+    await execFileAsync(
+      "ffmpeg",
+      ["-y", "-i", inVid, "-vn", "-acodec", "libmp3lame", "-ab", "128k", outMp3],
+      { timeout: 45000 }
+    );
+
+    if (!fs.existsSync(outMp3)) {
+      throw new Error("MP3 conversion produced no file.");
+    }
+    const audioBuf = fs.readFileSync(outMp3);
+    if (!audioBuf || audioBuf.length < 512) {
+      throw new Error("Converted MP3 is empty.");
+    }
+
+    await sock.sendMessage(
+      chatId,
+      { audio: audioBuf, mimetype: "audio/mpeg", ptt: false },
+      { quoted: msg }
+    );
+  } catch (err) {
+    await sock.sendMessage(
+      chatId,
+      { text: `❌ ویڈیو کو آڈیو میں تبدیل نہیں کیا جا سکا (${err?.message || "mp3 failed"})۔` },
+      { quoted: msg }
+    );
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 async function sendLocalAudioFile(sock, chatId, fileName, msg, ptt = false) {
   if (!fileName || typeof sock.sendMessage !== "function") return false;
   const fullPath = resolveMediaFilePath(fileName);
@@ -616,48 +699,70 @@ async function checkGroupAdminStatus(sock, chatId, participantJid) {
   }
 }
 
-async function extractSongCoverImage(query) {
+function prepareCookiesFileIfConfigured(workDir) {
+  const b64 = String(process.env.YTDLP_COOKIES_B64 || "").trim();
+  if (!b64) return null;
+  try {
+    const cookiePath = path.join(workDir, "cookies.txt");
+    fs.writeFileSync(cookiePath, Buffer.from(b64, "base64").toString("utf8"), "utf8");
+    return cookiePath;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchSongMetaAndCover(query) {
   const cleanQuery = String(query || "").trim();
-  if (!cleanQuery) return { title: "", coverBuffer: null };
+  if (!cleanQuery) return { title: cleanQuery, durationText: "N/A", viewsText: "N/A", coverBuffer: null };
+
   const workDir = fs.mkdtempSync(path.join(TEMP_ROOT, "songmeta-"));
+  const cookiePath = prepareCookiesFileIfConfigured(workDir);
   const thumbPrefix = path.join(workDir, "thumb");
 
   try {
-    const { stdout } = await execFileAsync(
-      "yt-dlp",
-      [
-        "--no-playlist",
-        "--no-warnings",
-        "--skip-download",
-        "--write-thumbnail",
-        "--convert-thumbnails",
-        "jpg",
-        "--print",
-        "%(title)s",
-        "-o",
-        thumbPrefix,
-        `ytsearch1:${cleanQuery}`,
-      ],
-      { timeout: 30000 }
+    const args = ["--no-playlist", "--no-warnings"];
+    if (cookiePath) args.push("--cookies", cookiePath);
+    args.push(
+      "--skip-download",
+      "--write-thumbnail",
+      "--convert-thumbnails",
+      "jpg",
+      "--print",
+      "%(title)s\t%(duration)s\t%(view_count)s",
+      "-o",
+      thumbPrefix,
+      `ytsearch1:${cleanQuery}`
     );
 
-    const titleLine =
+    const { stdout } = await execFileAsync("yt-dlp", args, { timeout: 30000 });
+    const firstLine =
       String(stdout || "")
         .split(/\r?\n/)
         .map((s) => s.trim())
-        .filter(Boolean)[0] || cleanQuery;
+        .filter(Boolean)[0] || "";
 
+    const [rawTitle, rawDur, rawViews] = firstLine.split("\t");
     const files = fs.readdirSync(workDir);
     const imgFile = files.find((f) => /\.(jpg|jpeg|png|webp)$/i.test(f));
+    let coverBuffer = null;
     if (imgFile) {
       const buf = fs.readFileSync(path.join(workDir, imgFile));
-      if (buf && buf.length > 512) {
-        return { title: titleLine, coverBuffer: buf };
-      }
+      if (buf && buf.length > 512) coverBuffer = buf;
     }
-    return { title: titleLine, coverBuffer: null };
+
+    return {
+      title: (rawTitle && rawTitle !== "NA" ? rawTitle : cleanQuery).trim(),
+      durationText: formatDurationSec(rawDur),
+      viewsText: formatViewsCount(rawViews),
+      coverBuffer,
+    };
   } catch {
-    return { title: cleanQuery, coverBuffer: null };
+    return {
+      title: cleanQuery,
+      durationText: "N/A",
+      viewsText: "N/A",
+      coverBuffer: null,
+    };
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
   }
@@ -676,26 +781,26 @@ async function sendSongWithDetails(sock, chatId, msg, query) {
 
   const [track, meta] = await Promise.all([
     getSongTrack(cleanQuery),
-    extractSongCoverImage(cleanQuery),
+    fetchSongMetaAndCover(cleanQuery),
   ]);
 
-  const fullTitle = meta.title || track.title || cleanQuery;
-  const infoText = [
-    "🎶 *SONG DETAILS*",
+  const songName = meta.title || track.title || cleanQuery;
+  const infoCaption = [
+    "🎶 *SONG INFO*",
     "",
-    `🎵 *Title*  : ${fullTitle}`,
-    `🔎 *Query*  : ${cleanQuery}`,
-    `📢 *Status* : ${track.ok ? "Audio Ready ✓" : "Audio Unavailable"}`,
+    `🎵 *Name*     : ${songName}`,
+    `⏱️ *Duration* : ${meta.durationText}`,
+    `👁️ *Views*    : ${meta.viewsText}`,
   ].join("\n");
 
   if (meta.coverBuffer) {
     await sock
-      .sendMessage(chatId, { image: meta.coverBuffer, caption: infoText }, { quoted: msg })
+      .sendMessage(chatId, { image: meta.coverBuffer, caption: infoCaption }, { quoted: msg })
       .catch(async () => {
-        await sock.sendMessage(chatId, { text: infoText }, { quoted: msg });
+        await sock.sendMessage(chatId, { text: infoCaption }, { quoted: msg });
       });
   } else {
-    await sock.sendMessage(chatId, { text: infoText }, { quoted: msg });
+    await sock.sendMessage(chatId, { text: infoCaption }, { quoted: msg });
   }
 
   if (track.audioBuffer && Buffer.isBuffer(track.audioBuffer) && track.audioBuffer.byteLength > 8192) {
@@ -708,8 +813,18 @@ async function sendSongWithDetails(sock, chatId, msg, query) {
       },
       { quoted: msg }
     );
-  } else if (track.text && !track.ok) {
-    await sock.sendMessage(chatId, { text: track.text }, { quoted: msg });
+  } else {
+    await sock.sendMessage(
+      chatId,
+      {
+        text: `⚠️ آڈیو ڈاؤن لوڈ نہیں ہو سکی (${
+          String(track.text || "").includes("Sign in to confirm")
+            ? "YouTube server bot verification required"
+            : "Audio unavailable right now"
+        })۔`,
+      },
+      { quoted: msg }
+    );
   }
 }
 
@@ -832,10 +947,31 @@ async function handleIncomingMessage({
   });
 }
 
+async function sendLoginWelcomeToSelf(sock, cleanNumber) {
+  const selfNum = normalizeJidUser(sock?.user?.id || cleanNumber);
+  if (!selfNum) return;
+  const loginKey = `${cleanNumber}:${selfNum}`;
+  if (welcomeSentOnLogin.has(loginKey)) return;
+  welcomeSentOnLogin.add(loginKey);
+
+  const st = store.getState();
+  const selfJid = `${selfNum}@s.whatsapp.net`;
+  const text = [
+    `✅ *${(st.botName || "SHAHZAD ZAKHMI 007").toUpperCase()} CONNECTED*`,
+    "",
+    `📱 *Account* : +${selfNum}`,
+    `🌐 *Mode*    : ${getBotMode().toLowerCase()}`,
+    `⚙️ *Prefix*  : ${st.prefix || "."}`,
+    "",
+    "بوٹ کامیابی سے لاگ ان ہو گیا ہے۔ مینو کے لیے `.m` یا `.menu` لکھیں۔",
+  ].join("\n");
+
+  await sock.sendMessage(selfJid, { text }).catch(() => {});
+}
+
 async function attachSocketEvents(sock, cleanNumber) {
   sock.ev.on("group-participants.update", async (update) => {
     try {
-      // Strictly silent in PRIVATE mode so non-owners never detect bot presence
       if (getBotMode() === "PRIVATE") return;
       const flags = getFeatureFlags();
       if (!flags.welcome) return;
@@ -891,7 +1027,6 @@ async function attachSocketEvents(sock, cleanNumber) {
         const owner = Boolean(isAuthorizedOwner(senderNum, cleanNumber, isSessionSelf));
         const isPrivateMode = getBotMode() === "PRIVATE";
 
-        // In PRIVATE mode, only the real owner / session owner can interact; everyone else gets zero response/action
         if (isPrivateMode && !owner) continue;
 
         const blocked = new Set(state.blockedUsers || []);
@@ -903,7 +1038,6 @@ async function attachSocketEvents(sock, cleanNumber) {
         const { text, hasMedia, mediaType, quotedMsg } = extractTextAndMedia(msg);
         const trimmedText = String(text || "").trim();
 
-        // Antilink enforcement in PUBLIC mode groups for non-owners/non-admins
         if (!isPrivateMode && isGroup && flags.antilink && !owner && containsAnyLink(trimmedText)) {
           const roles = await checkGroupAdminStatus(sock, chatId, senderId);
           if (!roles.isSenderAdmin) {
@@ -954,8 +1088,16 @@ async function attachSocketEvents(sock, cleanNumber) {
 
           await sendReactionEmoji(sock, chatId, msg.key, COMMAND_REACTIONS[parsedDirect.command] || "⚡");
 
+          if (parsedDirect.command === "mp3") {
+            await convertQuotedVideoToMp3(sock, chatId, msg, quotedMsg);
+            continue;
+          }
+
           if (parsedDirect.command === "ping") {
-            const latencyMs = Math.max(1, Date.now() - Number(msg.messageTimestamp ? Number(msg.messageTimestamp) * 1000 : Date.now()));
+            const latencyMs = Math.max(
+              1,
+              Date.now() - Number(msg.messageTimestamp ? Number(msg.messageTimestamp) * 1000 : Date.now())
+            );
             await sock.sendMessage(
               chatId,
               {
@@ -1070,19 +1212,33 @@ async function attachSocketEvents(sock, cleanNumber) {
           if (parsedDirect.command === "mode") {
             const arg = String(parsedDirect.args[0] || "").toLowerCase();
             if (arg === "private" || arg === "priv") {
-              const next = setBotMode("PRIVATE");
+              setBotMode("PRIVATE");
               await sock.sendMessage(
                 chatId,
-                { text: `🔒 Bot mode set to *${next}* (Stealth Mode: صرف آپ کی کمانڈز چلیں گی، دوسروں کو کوئی جواب نہیں جائے گا)۔` },
+                {
+                  text: [
+                    "✅ *BOT MODE SET TO:* private",
+                    "📝 *DESCRIPTION:* ONLY OWNER COMMANDS WORK",
+                  ].join("\n"),
+                },
                 { quoted: msg }
               );
             } else if (arg === "public" || arg === "pub") {
-              const next = setBotMode("PUBLIC");
-              await sock.sendMessage(chatId, { text: `🌐 Bot mode set to *${next}*.` }, { quoted: msg });
+              setBotMode("PUBLIC");
+              await sock.sendMessage(
+                chatId,
+                {
+                  text: [
+                    "✅ *BOT MODE SET TO:* public",
+                    "📝 *DESCRIPTION:* COMMANDS WORK EVERYWHERE",
+                  ].join("\n"),
+                },
+                { quoted: msg }
+              );
             } else {
               await sock.sendMessage(
                 chatId,
-                { text: `⚙️ Current mode: *${getBotMode()}*\nUse: \`.mode private\` or \`.mode public\`` },
+                { text: `⚙️ Current mode: *${getBotMode().toLowerCase()}*\nUse: \`.mode private\` or \`.mode public\`` },
                 { quoted: msg }
               );
             }
@@ -1310,12 +1466,13 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
     await attachSocketEvents(sock, cleanNumber);
     sock.ev.on("creds.update", saveCreds);
 
-    sock.ev.on("connection.update", (update) => {
+    sock.ev.on("connection.update", async (update) => {
       const { connection, lastDisconnect } = update || {};
       if (connection === "open") {
         lastConnectionError = null;
         setSessionStatus(cleanNumber, "open", { lastError: null });
         console.log(`[ShahzadXMD] WhatsApp linked & open: +${cleanNumber}`);
+        await sendLoginWelcomeToSelf(sock, cleanNumber);
       } else if (connection === "close") {
         if (activeSockets.get(cleanNumber) === sock) {
           activeSockets.delete(cleanNumber);
