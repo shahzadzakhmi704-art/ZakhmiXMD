@@ -423,7 +423,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
   if (!downloaded || !downloaded.buffer?.length) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ کسی تصویر یا ویڈیو کے ساتھ یا اس کا ریپلائی کر کے `.s` یا `.sticker` بھیجیں۔" },
+      { text: "❌ किसी फ़ोटो या वीडियो के साथ या उसका रिप्लाई करके `.s` या `.sticker` भेजें।" },
       { quoted: msg }
     );
     return;
@@ -435,7 +435,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
   } catch (err) {
     await sock.sendMessage(
       chatId,
-      { text: `❌ اسٹیکر بنانے میں مسئلہ آیا (${err?.message || "sticker failed"})۔` },
+      { text: `❌ स्टीकर बनाने में दिक्कत आई (${err?.message || "sticker failed"})।` },
       { quoted: msg }
     );
   }
@@ -589,14 +589,14 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (targetPhone.length < 8 || targetPhone.length > 15) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ نمبر لکھیں، مثلاً: `.Pair 923067293211`" },
+                { text: "❌ नंबर लिखें, जैसे: `.Pair 923067293211`" },
                 { quoted: msg }
               );
               continue;
             }
             await sock.sendMessage(
               chatId,
-              { text: `⏳ Pairing code تیار کیا جا رہا ہے برائے *+${targetPhone}*...` },
+              { text: `⏳ *+${targetPhone}* के लिए Pairing code बनाया जा रहा है...` },
               { quoted: msg }
             );
             try {
@@ -604,7 +604,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               if (code === "ALREADY_CONNECTED") {
                 await sock.sendMessage(
                   chatId,
-                  { text: `✅ *+${targetPhone}* پہلے سے منسلک (Connected) ہے۔` },
+                  { text: `✅ *+${targetPhone}* पहले से Connected है।` },
                   { quoted: msg }
                 );
               } else {
@@ -617,7 +617,7 @@ async function attachSocketEvents(sock, cleanNumber) {
                       `📱 *Number* : +${targetPhone}`,
                       `🔑 *Code*   : *${code}*`,
                       "",
-                      "WhatsApp > Linked Devices > Link with phone number میں یہ کوڈ درج کریں۔",
+                      "WhatsApp > Linked Devices > Link with phone number में यह कोड डालें।",
                     ].join("\n"),
                   },
                   { quoted: msg }
@@ -626,7 +626,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             } catch (pairErr) {
               await sock.sendMessage(
                 chatId,
-                { text: `❌ Pairing code حاصل نہیں ہو سکا: ${pairErr?.message || "Error"}` },
+                { text: `❌ Pairing code नहीं बन पाया: ${pairErr?.message || "Error"}` },
                 { quoted: msg }
               );
             }
@@ -749,7 +749,7 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
   if (wantCode) {
     const now = Date.now();
     const lastReq = pairRateLimit.get(cleanNumber) || 0;
-    if (now - lastReq < 5000) {
+    if (now - lastReq < 4000) {
       throw new Error("Please wait a few seconds before requesting another pairing code.");
     }
     pairRateLimit.set(cleanNumber, now);
@@ -795,6 +795,7 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
     qrTimeout: 60000,
     connectTimeoutMs: 60000,
     defaultQueryTimeoutMs: 60000,
+    keepAliveIntervalMs: 15000,
     markOnlineOnConnect: false,
     syncFullHistory: false,
   });
