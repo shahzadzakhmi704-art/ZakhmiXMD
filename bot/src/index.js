@@ -512,8 +512,8 @@ function formatUptimeReadable(ms) {
 
 function formatMenuSection(title, cmds, prefixVal) {
   return [
-    `── ${title} ──`,
-    ...cmds.map((item) => `${item.emoji} ${prefixVal}${item.cmd}`),
+    `─────── ⸨ ✦ ${title} ✦ ⸩ ───────`,
+    ...cmds.map((item) => `│ ${item.emoji} ${prefixVal}${item.cmd}`),
     "",
   ];
 }
@@ -543,20 +543,22 @@ function buildStyledBotMenu(state) {
   const pick = (names) => names.map((n) => byName.get(n)).filter(Boolean);
 
   return [
-    `👑 *${botTitle}*`,
+    `⚡👑 *${botTitle}* 👑⚡`,
+    "⚡",
     "",
     "بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ",
+    "إِيَّاكَ نَعْبُدُ وَ إِيَّاكَ نَسْتَعِيْنُ ☝️",
     "",
-    "── SYSTEM INFO ──",
-    `• *Bot Name:* ${botTitle}`,
-    `• *Owner:* ${ownerTitle}`,
-    `• *Uptime:* ${uptimeStr}`,
-    `• *Commands:* ${cmdCount}`,
-    `• *Mode:* ${modeVal}`,
-    `• *Prefix:* ${prefixVal}`,
+    "─────────────── (( ✦ SYSTEM INFO ✦ )) ───────────────",
+    `│ 🤖 *BOT NAME* : ${botTitle}`,
+    `│ 👤 *OWNER*    : ${ownerTitle}`,
+    `│ ⏱️ *UPTIME*   : ${uptimeStr}`,
+    `│ 📜 *CMDS*     : ${cmdCount}`,
+    `│ 🌐 *MODE*     : ${modeVal}`,
+    `│ ⚙️ *PREFIX*   : ${prefixVal}`,
     "",
     ...formatMenuSection(
-      "GENERAL & TEXT TOOLS",
+      "1. GENERAL & TEXT TOOLS",
       pick([
         "menu",
         "m",
@@ -588,7 +590,7 @@ function buildStyledBotMenu(state) {
       prefixVal
     ),
     ...formatMenuSection(
-      "GROUP MANAGEMENT",
+      "2. GROUP MANAGEMENT",
       pick([
         "admins",
         "tagadmin",
@@ -625,7 +627,7 @@ function buildStyledBotMenu(state) {
       prefixVal
     ),
     ...formatMenuSection(
-      "FUN & ENGAGEMENT",
+      "3. FUN & ENGAGEMENT",
       pick([
         "dice",
         "coin",
@@ -648,14 +650,15 @@ function buildStyledBotMenu(state) {
       ]),
       prefixVal
     ),
-    ...formatMenuSection("MEDIA & STICKERS", pick(["sticker", "s", "vsticker", "vs", "mp3", "vv"]), prefixVal),
+    ...formatMenuSection("4. MEDIA & STICKERS", pick(["sticker", "s", "vsticker", "vs", "mp3", "vv"]), prefixVal),
     ...formatMenuSection(
-      "DOWNLOADERS & ONLINE",
+      "5. DOWNLOADERS & ONLINE",
       pick(["play", "p", "song", "movie", "tiktok", "yt", "ig", "weather", "wiki", "translate", "short"]),
       prefixVal
     ),
-    ...formatMenuSection("SYSTEM & PAIR", pick(["mode", "md", "hack", "dh", "status", "fix", "pair", "getfile", "delfile"]), prefixVal),
-    `📢 *Channel:* ${channelUrl}`,
+    ...formatMenuSection("6. SYSTEM & PAIR", pick(["mode", "md", "hack", "dh", "status", "fix", "pair", "getfile", "delfile"]), prefixVal),
+    `📢 *CHANNEL* : ${channelUrl}`,
+    "──────────────────────────────────────────────────",
   ].join("\n");
 }
 
@@ -1097,6 +1100,91 @@ function safeEvaluateMath(expr = "") {
   return val;
 }
 
+async function downloadMovieVideoBuffer(queryText = "") {
+  const cleanQuery = String(queryText || "").trim();
+  if (!cleanQuery) {
+    throw new Error("مووی یا ویڈیو کا نام یا لنک لکھیں، مثلاً: `.movie Jawan trailer`");
+  }
+
+  const workDir = fs.mkdtempSync(path.join(TEMP_ROOT, "movie-"));
+  const rawOutTemplate = path.join(workDir, "video.%(ext)s");
+  const finalMp4 = path.join(workDir, "final_movie.mp4");
+
+  try {
+    const inputArg = /^https?:\/\//i.test(cleanQuery)
+      ? cleanQuery
+      : `ytsearch1:${cleanQuery}`;
+
+    await execFileAsync(
+      "yt-dlp",
+      [
+        "--no-playlist",
+        "-f",
+        "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+        "--merge-output-format",
+        "mp4",
+        "-o",
+        rawOutTemplate,
+        inputArg,
+      ],
+      { timeout: 120000 }
+    );
+
+    const files = fs.readdirSync(workDir);
+    const downloadedFile = files.find((f) => f.startsWith("video.") && !f.endsWith(".part"));
+    if (!downloadedFile) {
+      throw new Error("ویڈیو فائل ڈاؤن لوڈ نہیں ہو سکی۔");
+    }
+
+    const inputPath = path.join(workDir, downloadedFile);
+    const maxDirectBytes = 60 * 1024 * 1024;
+    const stat = fs.statSync(inputPath);
+
+    if (stat.size <= maxDirectBytes) {
+      return {
+        buffer: fs.readFileSync(inputPath),
+        title: cleanQuery,
+      };
+    }
+
+    await execFileAsync(
+      "ffmpeg",
+      [
+        "-y",
+        "-i",
+        inputPath,
+        "-vf",
+        "scale='min(854,iw)':-2",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "28",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-fs",
+        "60M",
+        finalMp4,
+      ],
+      { timeout: 180000 }
+    );
+
+    if (!fs.existsSync(finalMp4)) {
+      throw new Error("ویڈیو سائز بہت بڑا ہے اور کمپریس نہیں ہو سکی۔");
+    }
+
+    return {
+      buffer: fs.readFileSync(finalMp4),
+      title: cleanQuery,
+    };
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 async function processMediaCommand(sock, chatId, msg, result) {
   const candidates = [result.quotedMsg?.message, msg?.message].filter(Boolean);
   let downloaded = null;
@@ -1334,7 +1422,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             const active = isGroupAntiLinkActive(chatId);
             await sock.sendMessage(
               chatId,
-              { text: `🔗 *ANTI-LINK STATUS:* *${active ? "ON" : "OFF"}*\nUse `.on` or `.off` to toggle.` },
+              { text: `🔗 *ANTI-LINK STATUS:* *${active ? "ON" : "OFF"}*\nUse \`.on\` or \`.off\` to toggle.` },
               { quoted: msg }
             );
           }
@@ -2137,6 +2225,44 @@ async function attachSocketEvents(sock, cleanNumber) {
 
           if (parsedDirect.command === "mp3") {
             await convertQuotedVideoToMp3(sock, chatId, msg, quotedMsg);
+            continue;
+          }
+
+          if (parsedDirect.command === "movie") {
+            const query = String(parsedDirect.rawArgs || "").trim() || extractQuotedText(quotedMsg?.message);
+            if (!query) {
+              await sock.sendMessage(
+                chatId,
+                { text: "❌ مووی یا ویڈیو کا نام یا لنک لکھیں، مثلاً: `.movie Pathaan trailer`" },
+                { quoted: msg }
+              );
+              continue;
+            }
+
+            await sock.sendMessage(
+              chatId,
+              { text: `🎬 *DOWNLOADING VIDEO:* *${query}*\nبراہِ کرم تھوڑا انتظار کریں...` },
+              { quoted: msg }
+            );
+
+            try {
+              const vid = await downloadMovieVideoBuffer(query);
+              await sock.sendMessage(
+                chatId,
+                {
+                  video: vid.buffer,
+                  mimetype: "video/mp4",
+                  caption: `🎬 *${vid.title}*`,
+                },
+                { quoted: msg }
+              );
+            } catch (err) {
+              await sock.sendMessage(
+                chatId,
+                { text: `❌ ویڈیو منگوانے میں مسئلہ آیا: ${err?.message || "Download failed"}` },
+                { quoted: msg }
+              );
+            }
             continue;
           }
 
