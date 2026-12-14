@@ -1,7 +1,10 @@
 const express = require("express");
 const cors = require("cors");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
+const { execFile } = require("child_process");
+const { promisify } = require("util");
 const config = require("./config");
 const { PersistentStore } = require("./store");
 const {
@@ -13,9 +16,11 @@ const { handleLiveControlCommand } = require("./liveControl");
 const { getSongTrack } = require("./ytMusic");
 const { buildStickerBuffer } = require("./stickerMaker");
 
+const execFileAsync = promisify(execFile);
 const startTime = Date.now();
 const store = new PersistentStore();
 
+const MAX_CONCURRENT_SESSIONS = Number(process.env.MAX_CONCURRENT_SESSIONS || 20);
 const DEFAULT_CHANNEL_JID = "120363431725172035@newsletter";
 const DEFAULT_CHANNEL_URL = "https://whatsapp.com/channel/0029VbEKCPj0gcfIJkc5XE3Z";
 
@@ -37,17 +42,16 @@ const OWNER_ONLY_COMMANDS = new Set([
   "blockuser",
   "unblockuser",
   "users",
+  "antilink",
+  "autoreact",
+  "welcome",
 ]);
 
-function getBotMode() {
-  const rawMode = String(store.getState()?.mode || "PUBLIC").toUpperCase();
-  return rawMode === "PRIVATE" ? "PRIVATE" : "PUBLIC";
-}
-
-function setBotMode(nextMode) {
-  const normalized = String(nextMode || "").toUpperCase() === "PRIVATE" ? "PRIVATE" : "PUBLIC";
-  return store.setMode(normalized);
-}
+const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
+const MEDIA_FOLDER = path.join(process.cwd(), "bot/media");
+const TEMP_ROOT = path.join(os.tmpdir(), "shahzad-007-work");
+fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
+fs.mkdirSync(TEMP_ROOT, { recursive: true });
 
 const activeSockets = new Map();
 const connectedNumbers = new Set();
@@ -55,14 +59,10 @@ const sessionStatusByPhone = new Map();
 const sessionLocksByPhone = new Map();
 const pairRateLimit = new Map();
 const userCommandCooldown = new Map();
+const antilinkWarnings = new Map();
 
 let lastConnectionError = null;
 let meOpusIndex = 0;
-
-const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
-const MEDIA_FOLDER = path.join(process.cwd(), "bot/media");
-
-fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
 
 const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
 const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
@@ -102,6 +102,8 @@ const SHORT_COMMAND_ALIASES = {
   al: "antilink",
   md: "mode",
   dh: "hack",
+  ar: "autoreact",
+  wl: "welcome",
 };
 
 const COMMAND_REACTIONS = {
@@ -114,8 +116,13 @@ const COMMAND_REACTIONS = {
   vv: "👁️",
   antidelete: "🛡️",
   antilink: "🔗",
+  autoreact: "⚡",
+  welcome: "👋",
   mode: "⚙️",
-  tagall: "🫦",
+  ping: "🏓",
+  alive: "🟢",
+  setprefix: "✏️",
+  tagall: "📣",
   hack: "👾",
   kick: "🚫",
   kickall: "🚫",
@@ -129,19 +136,25 @@ const COMMAND_REACTIONS = {
   fix: "🔧",
 };
 
+const AUTO_REACT_EMOJIS = ["⚡", "🔥", "👑", "✨", "🎵", "💎", "🚀", "💫"];
+
 const MENU_COMMAND_ENTRIES = [
   { emoji: "📜", cmd: "menu" },
   { emoji: "📜", cmd: "m" },
   { emoji: "👑", cmd: "owner" },
   { emoji: "✨", cmd: "me" },
+  { emoji: "🏓", cmd: "ping" },
+  { emoji: "🟢", cmd: "alive" },
   { emoji: "🖼️", cmd: "getpp" },
   { emoji: "🔊", cmd: "tts" },
   { emoji: "⚡", cmd: "react" },
+  { emoji: "⚡", cmd: "autoreact" },
+  { emoji: "👋", cmd: "welcome" },
   { emoji: "🚫", cmd: "kick" },
   { emoji: "🚫", cmd: "k" },
   { emoji: "🚫", cmd: "kickall" },
-  { emoji: "🫦", cmd: "tagall" },
-  { emoji: "🫦", cmd: "tg" },
+  { emoji: "📣", cmd: "tagall" },
+  { emoji: "📣", cmd: "tg" },
   { emoji: "🛡️", cmd: "antidelete" },
   { emoji: "🛡️", cmd: "ad" },
   { emoji: "🔗", cmd: "antilink" },
@@ -154,6 +167,7 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "🎶", cmd: "song" },
   { emoji: "⚙️", cmd: "mode" },
   { emoji: "⚙️", cmd: "md" },
+  { emoji: "✏️", cmd: "setprefix" },
   { emoji: "👾", cmd: "hack" },
   { emoji: "👾", cmd: "dh" },
   { emoji: "📊", cmd: "status" },
@@ -203,9 +217,51 @@ function getConfiguredOwnerNumber() {
   );
 }
 
-function isAuthorizedOwner(senderNum) {
+function isAuthorizedOwner(senderNum, sessionPhone = "", isFromMe = false) {
   const ownerNum = getConfiguredOwnerNumber();
-  return Boolean(ownerNum && senderNum && senderNum === ownerNum);
+  if (ownerNum && senderNum && senderNum === ownerNum) return true;
+  if (sessionPhone && senderNum && senderNum === normalizePhone(sessionPhone)) return true;
+  if (!ownerNum && isFromMe) return true;
+  return false;
+}
+
+function getFeatureFlags() {
+  const st = store.getState() || {};
+  const t = st.toggles && typeof st.toggles === "object" ? st.toggles : {};
+  return {
+    antilink: Boolean(t.antilink ?? st.antilink ?? false),
+    autoreact: Boolean(t.autoreact ?? st.autoreact ?? false),
+    welcome: Boolean(t.welcome ?? st.welcome ?? false),
+  };
+}
+
+function setFeatureFlag(name, enabled) {
+  const key = String(name || "").toLowerCase();
+  const nextVal = Boolean(enabled);
+  if (typeof store.setToggle === "function") {
+    store.setToggle(key, nextVal);
+  }
+  if (typeof store.updateState === "function") {
+    store.updateState({ [key]: nextVal });
+  } else if (store.state) {
+    store.state[key] = nextVal;
+  }
+  return nextVal;
+}
+
+function getBotMode() {
+  const rawMode = String(store.getState()?.mode || "PUBLIC").toUpperCase();
+  return rawMode === "PRIVATE" ? "PRIVATE" : "PUBLIC";
+}
+
+function setBotMode(nextMode) {
+  const normalized = String(nextMode || "").toUpperCase() === "PRIVATE" ? "PRIVATE" : "PUBLIC";
+  if (typeof store.setMode === "function") {
+    store.setMode(normalized);
+  } else if (store.state) {
+    store.state.mode = normalized;
+  }
+  return normalized;
 }
 
 function setSessionStatus(phone, status, extra = {}) {
@@ -301,11 +357,23 @@ function buildStyledBotMenu(state) {
     `│ 🌐 *MODE*     : ${modeVal}`,
     `│ ⚙️ *PREFIX*   : ${prefixVal}`,
     "",
-    ...formatMenuSection("1. GENERAL & MENU", pick(["menu", "m", "owner", "me", "getpp", "tts", "react"]), prefixVal),
-    ...formatMenuSection("2. GROUP MODERATION", pick(["kick", "k", "kickall", "tagall", "tg", "antidelete", "ad", "antilink", "al"]), prefixVal),
+    ...formatMenuSection(
+      "1. GENERAL & MENU",
+      pick(["menu", "m", "owner", "me", "ping", "alive", "getpp", "tts", "react", "autoreact", "welcome"]),
+      prefixVal
+    ),
+    ...formatMenuSection(
+      "2. GROUP MODERATION",
+      pick(["kick", "k", "kickall", "tagall", "tg", "antidelete", "ad", "antilink", "al"]),
+      prefixVal
+    ),
     ...formatMenuSection("3. MEDIA & STICKERS", pick(["sticker", "s", "vv"]), prefixVal),
     ...formatMenuSection("4. MUSIC & SEARCH", pick(["play", "p", "song"]), prefixVal),
-    ...formatMenuSection("5. SYSTEM & PAIR", pick(["mode", "md", "hack", "dh", "status", "fix", "pair", "getfile", "delfile"]), prefixVal),
+    ...formatMenuSection(
+      "5. SYSTEM & PAIR",
+      pick(["mode", "md", "setprefix", "hack", "dh", "status", "fix", "pair", "getfile", "delfile"]),
+      prefixVal
+    ),
     `📢 *CHANNEL* : ${channelUrl}`,
     "──────────────────────────────",
   ].join("\n");
@@ -362,7 +430,8 @@ function parseCommand(rawText, prefix = store.getState().prefix || ".") {
 function unwrapViewOnceMessage(messageObj) {
   if (!messageObj || typeof messageObj !== "object") return messageObj;
   if (messageObj.viewOnceMessageV2?.message) return unwrapViewOnceMessage(messageObj.viewOnceMessageV2.message);
-  if (messageObj.viewOnceMessageV2Extension?.message) return unwrapViewOnceMessage(messageObj.viewOnceMessageV2Extension.message);
+  if (messageObj.viewOnceMessageV2Extension?.message)
+    return unwrapViewOnceMessage(messageObj.viewOnceMessageV2Extension.message);
   if (messageObj.viewOnceMessage?.message) return unwrapViewOnceMessage(messageObj.viewOnceMessage.message);
   return messageObj;
 }
@@ -510,6 +579,180 @@ async function sendReactionEmoji(sock, chatId, key, emoji) {
   await sock.sendMessage(chatId, { react: { text: emoji, key } }).catch(() => {});
 }
 
+function containsAnyLink(text = "") {
+  return /(https?:\/\/|www\.|chat\.whatsapp\.com\/|whatsapp\.com\/channel\/|t\.me\/|bit\.ly\/)/i.test(
+    String(text || "")
+  );
+}
+
+async function checkGroupAdminStatus(sock, chatId, participantJid) {
+  if (!sock || !chatId || !chatId.endsWith("@g.us") || typeof sock.groupMetadata !== "function") {
+    return { isBotAdmin: false, isSenderAdmin: false, participants: [], subject: "Group" };
+  }
+  try {
+    const meta = await sock.groupMetadata(chatId);
+    const participants = Array.isArray(meta?.participants) ? meta.participants : [];
+    const botNum = normalizeJidUser(sock?.user?.id || sock?.user?.lid || "");
+    const senderNum = normalizeJidUser(participantJid || "");
+
+    let isBotAdmin = false;
+    let isSenderAdmin = false;
+
+    for (const p of participants) {
+      const pNum = normalizeJidUser(p?.id || p?.jid || "");
+      const adminRole = p?.admin === "admin" || p?.admin === "superadmin";
+      if (botNum && pNum === botNum && adminRole) isBotAdmin = true;
+      if (senderNum && pNum === senderNum && adminRole) isSenderAdmin = true;
+    }
+
+    return {
+      isBotAdmin,
+      isSenderAdmin,
+      participants,
+      subject: meta?.subject || "Group",
+    };
+  } catch {
+    return { isBotAdmin: false, isSenderAdmin: false, participants: [], subject: "Group" };
+  }
+}
+
+async function extractSongCoverImage(query) {
+  const cleanQuery = String(query || "").trim();
+  if (!cleanQuery) return { title: "", coverBuffer: null };
+  const workDir = fs.mkdtempSync(path.join(TEMP_ROOT, "songmeta-"));
+  const thumbPrefix = path.join(workDir, "thumb");
+
+  try {
+    const { stdout } = await execFileAsync(
+      "yt-dlp",
+      [
+        "--no-playlist",
+        "--no-warnings",
+        "--skip-download",
+        "--write-thumbnail",
+        "--convert-thumbnails",
+        "jpg",
+        "--print",
+        "%(title)s",
+        "-o",
+        thumbPrefix,
+        `ytsearch1:${cleanQuery}`,
+      ],
+      { timeout: 30000 }
+    );
+
+    const titleLine =
+      String(stdout || "")
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean)[0] || cleanQuery;
+
+    const files = fs.readdirSync(workDir);
+    const imgFile = files.find((f) => /\.(jpg|jpeg|png|webp)$/i.test(f));
+    if (imgFile) {
+      const buf = fs.readFileSync(path.join(workDir, imgFile));
+      if (buf && buf.length > 512) {
+        return { title: titleLine, coverBuffer: buf };
+      }
+    }
+    return { title: titleLine, coverBuffer: null };
+  } catch {
+    return { title: cleanQuery, coverBuffer: null };
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
+async function sendSongWithDetails(sock, chatId, msg, query) {
+  const cleanQuery = String(query || "").trim();
+  if (!cleanQuery) {
+    await sock.sendMessage(
+      chatId,
+      { text: "❌ گانے کا نام لکھیں، مثلاً: `.play saraiki song`" },
+      { quoted: msg }
+    );
+    return;
+  }
+
+  const [track, meta] = await Promise.all([
+    getSongTrack(cleanQuery),
+    extractSongCoverImage(cleanQuery),
+  ]);
+
+  const fullTitle = meta.title || track.title || cleanQuery;
+  const infoText = [
+    "🎶 *SONG DETAILS*",
+    "",
+    `🎵 *Title*  : ${fullTitle}`,
+    `🔎 *Query*  : ${cleanQuery}`,
+    `📢 *Status* : ${track.ok ? "Audio Ready ✓" : "Audio Unavailable"}`,
+  ].join("\n");
+
+  if (meta.coverBuffer) {
+    await sock
+      .sendMessage(chatId, { image: meta.coverBuffer, caption: infoText }, { quoted: msg })
+      .catch(async () => {
+        await sock.sendMessage(chatId, { text: infoText }, { quoted: msg });
+      });
+  } else {
+    await sock.sendMessage(chatId, { text: infoText }, { quoted: msg });
+  }
+
+  if (track.audioBuffer && Buffer.isBuffer(track.audioBuffer) && track.audioBuffer.byteLength > 8192) {
+    await sock.sendMessage(
+      chatId,
+      {
+        audio: track.audioBuffer,
+        mimetype: track.audioMimetype || "audio/mpeg",
+        ptt: false,
+      },
+      { quoted: msg }
+    );
+  } else if (track.text && !track.ok) {
+    await sock.sendMessage(chatId, { text: track.text }, { quoted: msg });
+  }
+}
+
+async function handleBeautifulTagAll(sock, chatId, msg, rawArgs = "") {
+  if (!chatId.endsWith("@g.us") || typeof sock.groupMetadata !== "function") {
+    await sock.sendMessage(chatId, { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+    return;
+  }
+
+  const meta = await sock.groupMetadata(chatId);
+  const participants = Array.isArray(meta?.participants) ? meta.participants : [];
+  const jids = [];
+  const lines = [];
+
+  for (let i = 0; i < participants.length; i += 1) {
+    const p = participants[i];
+    const jid = p?.id || p?.jid;
+    const num = normalizeJidUser(jid);
+    if (!jid || !num) continue;
+    jids.push(jid);
+    lines.push(`│ ${i + 1}. +${num} @${num}`);
+  }
+
+  if (jids.length === 0) {
+    await sock.sendMessage(chatId, { text: "❌ گروپ میں کوئی ممبر نہیں ملا۔" }, { quoted: msg });
+    return;
+  }
+
+  const extraNote = String(rawArgs || "").trim();
+  const tagText = [
+    `📣✨ *TAG ALL — ${String(meta?.subject || "GROUP").toUpperCase()}* ✨📣`,
+    extraNote ? `📝 *Message* : ${extraNote}` : "",
+    `👥 *Members* : ${jids.length}`,
+    "──────────────────────────────",
+    ...lines,
+    "──────────────────────────────",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  await sock.sendMessage(chatId, { text: tagText, mentions: jids }, { quoted: msg });
+}
+
 async function handleIncomingMessage({
   text,
   senderId,
@@ -525,7 +768,7 @@ async function handleIncomingMessage({
   receivedAt = Date.now(),
 }) {
   const senderNum = normalizeJidUser(senderId);
-  const owner = Boolean(isOwner || isAuthorizedOwner(senderNum));
+  const owner = Boolean(isOwner || isAuthorizedOwner(senderNum, sessionNumber, false));
   const state = store.getState();
   const blocked = new Set(state.blockedUsers || []);
   const allowed = new Set(state.allowedUsers || []);
@@ -590,33 +833,120 @@ async function handleIncomingMessage({
 }
 
 async function attachSocketEvents(sock, cleanNumber) {
+  sock.ev.on("group-participants.update", async (update) => {
+    try {
+      // Strictly silent in PRIVATE mode so non-owners never detect bot presence
+      if (getBotMode() === "PRIVATE") return;
+      const flags = getFeatureFlags();
+      if (!flags.welcome) return;
+      if (update?.action !== "add") return;
+      const chatId = update?.id;
+      if (!chatId || !chatId.endsWith("@g.us")) return;
+
+      const meta = typeof sock.groupMetadata === "function" ? await sock.groupMetadata(chatId) : {};
+      const groupName = meta?.subject || "Group";
+
+      for (const participant of update.participants || []) {
+        const num = normalizeJidUser(participant);
+        if (!num) continue;
+        const welcomeText = [
+          "👋✨ *WELCOME TO GROUP* ✨👋",
+          "",
+          `🏠 *Group*  : ${groupName}`,
+          `📱 *Member* : +${num} (@${num})`,
+          "",
+          "خوش آمدید! گروپ کے قوانین کا خیال رکھیں۔",
+        ].join("\n");
+
+        await sock.sendMessage(chatId, {
+          text: welcomeText,
+          mentions: [participant],
+        });
+      }
+    } catch (err) {
+      console.error(`[ShahzadXMD] Welcome error (${cleanNumber}):`, err?.message || String(err));
+    }
+  });
+
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
     if (type !== "notify") return;
     for (const msg of messages || []) {
       try {
         if (!msg?.message || !msg?.key) continue;
         const chatId = msg.key.remoteJid;
-        if (!chatId || chatId === "status@broadcast" || msg.message.reactionMessage || msg.message.protocolMessage) continue;
+        if (!chatId || chatId === "status@broadcast" || msg.message.reactionMessage || msg.message.protocolMessage)
+          continue;
 
         const state = store.getState();
+        const flags = getFeatureFlags();
         const isGroup = chatId.endsWith("@g.us");
-        const senderId = isGroup ? msg.key.participant || "" : chatId;
+        const senderId = isGroup
+          ? msg.key.participant || (msg.key.fromMe ? sock?.user?.id : "")
+          : msg.key.fromMe
+          ? sock?.user?.id || chatId
+          : chatId;
         const senderNum = normalizeJidUser(senderId);
-        const owner = isAuthorizedOwner(senderNum);
+        const sessionNum = normalizeJidUser(sock?.user?.id || cleanNumber);
+        const isSessionSelf = Boolean(msg?.key?.fromMe || (senderNum && sessionNum && senderNum === sessionNum));
+        const owner = Boolean(isAuthorizedOwner(senderNum, cleanNumber, isSessionSelf));
+        const isPrivateMode = getBotMode() === "PRIVATE";
+
+        // In PRIVATE mode, only the real owner / session owner can interact; everyone else gets zero response/action
+        if (isPrivateMode && !owner) continue;
+
         const blocked = new Set(state.blockedUsers || []);
         const allowed = new Set(state.allowedUsers || []);
 
         if (blocked.has(senderNum) && !owner) continue;
-        if (getBotMode() === "PRIVATE" && !owner && !allowed.has(senderNum)) continue;
+        if (isPrivateMode && !owner && !allowed.has(senderNum)) continue;
+
+        const { text, hasMedia, mediaType, quotedMsg } = extractTextAndMedia(msg);
+        const trimmedText = String(text || "").trim();
+
+        // Antilink enforcement in PUBLIC mode groups for non-owners/non-admins
+        if (!isPrivateMode && isGroup && flags.antilink && !owner && containsAnyLink(trimmedText)) {
+          const roles = await checkGroupAdminStatus(sock, chatId, senderId);
+          if (!roles.isSenderAdmin) {
+            await sock.sendMessage(chatId, { delete: msg.key }).catch(() => {});
+            const warnKey = `${chatId}:${senderNum || senderId}`;
+            const nextWarn = (antilinkWarnings.get(warnKey) || 0) + 1;
+            antilinkWarnings.set(warnKey, nextWarn);
+
+            if (nextWarn === 1) {
+              await sock.sendMessage(
+                chatId,
+                {
+                  text: `⚠️ *ANTILINK WARNING (1/2)*\n@${senderNum || "Member"} گروپ میں لنک بھیجنا منع ہے۔ دوسری بار لنک بھیجنے پر ریمو کر دیا جائے گا۔`,
+                  mentions: senderId ? [senderId] : [],
+                },
+                { quoted: msg }
+              );
+            } else {
+              antilinkWarnings.delete(warnKey);
+              if (roles.isBotAdmin && typeof sock.groupParticipantsUpdate === "function" && senderId) {
+                await sock.groupParticipantsUpdate(chatId, [senderId], "remove").catch(() => {});
+                await sock.sendMessage(chatId, {
+                  text: `🚫 *ANTILINK ACTION*\n@${senderNum || "Member"} دوسری بار لنک بھیجنے پر گروپ سے ریمو کر دیا گیا۔`,
+                  mentions: [senderId],
+                });
+              } else {
+                await sock.sendMessage(chatId, {
+                  text: `⚠️ @${senderNum || "Member"} نے دوسری بار لنک بھیجا، لیکن بوٹ کو ریمو کرنے کے لیے ایڈمن رائٹس درکار ہیں۔`,
+                  mentions: senderId ? [senderId] : [],
+                });
+              }
+            }
+            continue;
+          }
+        }
+
+        if (!trimmedText && !hasMedia) continue;
 
         const cdKey = `${senderNum || chatId}`;
         const nowTs = Date.now();
         if (nowTs - (userCommandCooldown.get(cdKey) || 0) < 250) continue;
         userCommandCooldown.set(cdKey, nowTs);
 
-        const { text, hasMedia, mediaType, quotedMsg } = extractTextAndMedia(msg);
-        if (!text.trim() && !hasMedia) continue;
-        const trimmedText = text.trim();
         const parsedDirect = parseCommand(trimmedText, state.prefix || ".");
 
         if (parsedDirect) {
@@ -624,11 +954,128 @@ async function attachSocketEvents(sock, cleanNumber) {
 
           await sendReactionEmoji(sock, chatId, msg.key, COMMAND_REACTIONS[parsedDirect.command] || "⚡");
 
+          if (parsedDirect.command === "ping") {
+            const latencyMs = Math.max(1, Date.now() - Number(msg.messageTimestamp ? Number(msg.messageTimestamp) * 1000 : Date.now()));
+            await sock.sendMessage(
+              chatId,
+              {
+                text: `🏓 *PONG!*\n⚡ *Speed* : ${latencyMs}ms\n🌐 *Mode*  : ${getBotMode()}\n🟢 *Active* : ${getConnectedSessionCount()}`,
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "alive") {
+            const stNow = store.getState();
+            await sock.sendMessage(
+              chatId,
+              {
+                text: [
+                  `🟢 *${(stNow.botName || "SHAHZAD ZAKHMI 007").toUpperCase()} IS ALIVE*`,
+                  `⏱️ *Uptime* : ${formatUptimeReadable(Date.now() - startTime)}`,
+                  `🌐 *Mode*   : ${getBotMode()}`,
+                  `⚙️ *Prefix* : ${stNow.prefix || "."}`,
+                ].join("\n"),
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "setprefix") {
+            const nextPrefix = String(parsedDirect.args[0] || "").trim();
+            if (!nextPrefix || nextPrefix.length > 4) {
+              await sock.sendMessage(
+                chatId,
+                { text: "❌ نیا پریفکس لکھیں (1 سے 4 کریکٹر)، مثلاً: `.setprefix !`" },
+                { quoted: msg }
+              );
+              continue;
+            }
+            if (typeof store.setPrefix === "function") {
+              store.setPrefix(nextPrefix);
+            } else if (store.state) {
+              store.state.prefix = nextPrefix;
+            }
+            await sock.sendMessage(chatId, { text: `✏️ Prefix updated to *${nextPrefix}*` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "antilink") {
+            const sub = String(parsedDirect.args[0] || "").toLowerCase();
+            if (sub === "on" || sub === "enable" || sub === "1") {
+              setFeatureFlag("antilink", true);
+              await sock.sendMessage(chatId, { text: "🔗 *Antilink ON* کر دیا گیا ہے۔" }, { quoted: msg });
+            } else if (sub === "off" || sub === "disable" || sub === "0") {
+              setFeatureFlag("antilink", false);
+              await sock.sendMessage(chatId, { text: "🔓 *Antilink OFF* کر دیا گیا ہے۔" }, { quoted: msg });
+            } else {
+              const cur = getFeatureFlags().antilink;
+              setFeatureFlag("antilink", !cur);
+              await sock.sendMessage(
+                chatId,
+                { text: `🔗 *Antilink* اب *${!cur ? "ON" : "OFF"}* ہے۔ (Use: \`.antilink on\` / \`.antilink off\`)` },
+                { quoted: msg }
+              );
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "autoreact") {
+            const sub = String(parsedDirect.args[0] || "").toLowerCase();
+            if (sub === "on" || sub === "enable" || sub === "1") {
+              setFeatureFlag("autoreact", true);
+              await sock.sendMessage(chatId, { text: "⚡ *Auto React ON* کر دیا گیا ہے۔" }, { quoted: msg });
+            } else if (sub === "off" || sub === "disable" || sub === "0") {
+              setFeatureFlag("autoreact", false);
+              await sock.sendMessage(chatId, { text: "💤 *Auto React OFF* کر دیا گیا ہے۔" }, { quoted: msg });
+            } else {
+              const cur = getFeatureFlags().autoreact;
+              setFeatureFlag("autoreact", !cur);
+              await sock.sendMessage(
+                chatId,
+                { text: `⚡ *Auto React* اب *${!cur ? "ON" : "OFF"}* ہے۔ (Use: \`.autoreact on\` / \`.autoreact off\`)` },
+                { quoted: msg }
+              );
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "welcome") {
+            const sub = String(parsedDirect.args[0] || "").toLowerCase();
+            if (sub === "on" || sub === "enable" || sub === "1") {
+              setFeatureFlag("welcome", true);
+              await sock.sendMessage(chatId, { text: "👋 *Welcome Message ON* کر دیا گیا ہے۔" }, { quoted: msg });
+            } else if (sub === "off" || sub === "disable" || sub === "0") {
+              setFeatureFlag("welcome", false);
+              await sock.sendMessage(chatId, { text: "🔕 *Welcome Message OFF* کر دیا گیا ہے۔" }, { quoted: msg });
+            } else {
+              const cur = getFeatureFlags().welcome;
+              setFeatureFlag("welcome", !cur);
+              await sock.sendMessage(
+                chatId,
+                { text: `👋 *Welcome Message* اب *${!cur ? "ON" : "OFF"}* ہے۔ (Use: \`.welcome on\` / \`.welcome off\`)` },
+                { quoted: msg }
+              );
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "tagall") {
+            await handleBeautifulTagAll(sock, chatId, msg, parsedDirect.rawArgs);
+            continue;
+          }
+
           if (parsedDirect.command === "mode") {
             const arg = String(parsedDirect.args[0] || "").toLowerCase();
             if (arg === "private" || arg === "priv") {
               const next = setBotMode("PRIVATE");
-              await sock.sendMessage(chatId, { text: `🔒 Bot mode set to *${next}*.` }, { quoted: msg });
+              await sock.sendMessage(
+                chatId,
+                { text: `🔒 Bot mode set to *${next}* (Stealth Mode: صرف آپ کی کمانڈز چلیں گی، دوسروں کو کوئی جواب نہیں جائے گا)۔` },
+                { quoted: msg }
+              );
             } else if (arg === "public" || arg === "pub") {
               const next = setBotMode("PUBLIC");
               await sock.sendMessage(chatId, { text: `🌐 Bot mode set to *${next}*.` }, { quoted: msg });
@@ -714,15 +1161,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           if (parsedDirect.command === "play" || parsedDirect.command === "song") {
-            const out = await getSongTrack(parsedDirect.rawArgs);
-            await sock.sendMessage(chatId, { text: out.text }, { quoted: msg });
-            if (out.audioBuffer && Buffer.isBuffer(out.audioBuffer) && out.audioBuffer.byteLength > 8192) {
-              await sock.sendMessage(
-                chatId,
-                { audio: out.audioBuffer, mimetype: out.audioMimetype || "audio/mpeg", ptt: false },
-                { quoted: msg }
-              );
-            }
+            await sendSongWithDetails(sock, chatId, msg, parsedDirect.rawArgs);
             continue;
           }
 
@@ -730,6 +1169,9 @@ async function attachSocketEvents(sock, cleanNumber) {
             await sendLocalAudioFile(sock, chatId, getNextMeOpusFileName(), msg, true);
             continue;
           }
+        } else if (!isPrivateMode && flags.autoreact && !msg?.key?.fromMe) {
+          const randomEmoji = AUTO_REACT_EMOJIS[Math.floor(Math.random() * AUTO_REACT_EMOJIS.length)];
+          await sendReactionEmoji(sock, chatId, msg.key, randomEmoji);
         }
 
         const result = await handleIncomingMessage({
@@ -777,15 +1219,7 @@ async function attachSocketEvents(sock, cleanNumber) {
         }
 
         if (result.type === "search_query" && ["play", "song", "music", "ytsearch"].includes(result.provider)) {
-          const out = await getSongTrack(result.query);
-          await sock.sendMessage(chatId, { text: out.text }, { quoted: msg });
-          if (out.audioBuffer && Buffer.isBuffer(out.audioBuffer) && out.audioBuffer.byteLength > 8192) {
-            await sock.sendMessage(
-              chatId,
-              { audio: out.audioBuffer, mimetype: out.audioMimetype || "audio/mpeg", ptt: false },
-              { quoted: msg }
-            );
-          }
+          await sendSongWithDetails(sock, chatId, msg, result.query);
           continue;
         }
 
@@ -807,6 +1241,11 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
   }
 
   return withSessionLock(cleanNumber, async () => {
+    const isNewSession = !activeSockets.has(cleanNumber) && !connectedNumbers.has(cleanNumber);
+    if (isNewSession && activeSockets.size >= MAX_CONCURRENT_SESSIONS) {
+      throw new Error(`Maximum concurrent session limit (${MAX_CONCURRENT_SESSIONS}) reached.`);
+    }
+
     if (wantCode) {
       const now = Date.now();
       const lastReq = pairRateLimit.get(cleanNumber) || 0;
@@ -940,10 +1379,13 @@ async function requestRealWhatsAppPairingCode(phoneNumber) {
 function restoreSavedSessions() {
   try {
     const entries = fs.readdirSync(SESSIONS_ROOT, { withFileTypes: true });
+    let restored = 0;
     for (const entry of entries) {
+      if (restored >= MAX_CONCURRENT_SESSIONS) break;
       if (!entry.isDirectory()) continue;
       const phone = normalizePhone(entry.name);
       if (phone.length >= 8) {
+        restored += 1;
         startOrPairWhatsAppSession(phone, { wantCode: false }).catch((err) => {
           lastConnectionError = err?.message || String(err);
           setSessionStatus(phone, "disconnected", { lastError: lastConnectionError });
@@ -1084,7 +1526,7 @@ function createWebServer() {
   <div class="panel">
     <div class="tag">NEON MATRIX • BAILEYS ENGINE</div>
     <h1>SHAHZAD ZAKHMI 007</h1>
-    <p class="sub">SHAHZAD MD — WhatsApp Pairing Portal</p>
+    <p class="sub">SHAHZAD MD — WhatsApp Pairing Portal (Max ${MAX_CONCURRENT_SESSIONS} Sessions)</p>
 
     <div class="stats-grid">
       <div class="stat-box"><div class="stat-label">API Status</div><div id="stApi" class="stat-val">CHECKING</div></div>
@@ -1193,6 +1635,7 @@ function createWebServer() {
       botName: st.botName,
       ownerName: st.ownerName,
       connectedSessions: getConnectedSessionCount(),
+      maxSessions: MAX_CONCURRENT_SESSIONS,
       totalCommands: getMenuCommandCount(),
       uptimeMs: Date.now() - startTime,
       lastError: lastConnectionError,
