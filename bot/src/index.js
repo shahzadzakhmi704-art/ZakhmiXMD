@@ -14,7 +14,7 @@ const {
 } = require("./commands100");
 const { handleLiveControlCommand } = require("./liveControl");
 const { getSongTrack } = require("./ytMusic");
-const { buildStickerBuffer } = require("./stickerMaker");
+const { buildStickerBuffer, buildSoundStickerPack } = require("./stickerMaker");
 const { runNewFeaturesIfMatched } = require("./newFeatures");
 const { runExtraToolsIfMatched } = require("./extraTools");
 
@@ -170,6 +170,7 @@ const COMMAND_REACTIONS = {
   jid: "🆔",
   tagadmin: "👮",
   delete: "🗑️",
+  dp: "🖼️",
   song: "🎶",
   play: "🎵",
   mp3: "🎧",
@@ -275,6 +276,7 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "📏", cmd: "length" },
   { emoji: "⏳", cmd: "countdown" },
   { emoji: "🗑️", cmd: "delete" },
+  { emoji: "🖼️", cmd: "dp" },
   { emoji: "🖼️", cmd: "getpp" },
   { emoji: "🔊", cmd: "tts" },
   { emoji: "⚡", cmd: "react" },
@@ -580,6 +582,7 @@ function buildStyledBotMenu(state) {
         "length",
         "countdown",
         "delete",
+        "dp",
         "getpp",
         "tts",
         "react",
@@ -817,24 +820,34 @@ async function fetchGroupMetaSafe(sock, chatId) {
   return null;
 }
 
+async function isUserGroupAdmin(sock, chatId, userJid, userNum = "") {
+  if (!chatId || !chatId.endsWith("@g.us")) return false;
+  const meta = await fetchGroupMetaSafe(sock, chatId);
+  const participants = Array.isArray(meta?.participants) ? meta.participants : [];
+  const targetNum = normalizeJidUser(userJid) || normalizePhone(userNum);
+  if (!targetNum) return false;
+
+  return participants.some((p) => {
+    const isAdm = Boolean(p?.admin || p?.isAdmin || p?.isSuperAdmin);
+    if (!isAdm) return false;
+    const pNum = normalizeJidUser(p?.id || p?.jid || p?.lid);
+    return pNum && pNum === targetNum;
+  });
+}
+
 async function handleAntiLinkEnforcement(sock, chatId, msg, senderId, senderNum, text, isSessionSelf) {
   if (!chatId.endsWith("@g.us")) return false;
   if (!isGroupAntiLinkActive(chatId)) return false;
   if (!containsAnyLink(text)) return false;
 
-  if (typeof sock.sendMessage === "function" && msg?.key) {
-    await sock.sendMessage(chatId, { delete: msg.key }).catch(() => {});
+  const ownerBypass = isAuthorizedOwner(senderNum, "", isSessionSelf);
+  const adminBypass = await isUserGroupAdmin(sock, chatId, senderId, senderNum);
+  if (ownerBypass || adminBypass) {
+    return false;
   }
 
-  if (isSessionSelf) {
-    await sock.sendMessage(chatId, {
-      text: [
-        "⚠️ *ANTI-LINK ALERT*",
-        "Links are not allowed in this group.",
-        "The link message has been deleted.",
-      ].join("\n"),
-    });
-    return true;
+  if (typeof sock.sendMessage === "function" && msg?.key) {
+    await sock.sendMessage(chatId, { delete: msg.key }).catch(() => {});
   }
 
   const strikeKey = `${chatId}:${senderNum || senderId}`;
@@ -1100,91 +1113,6 @@ function safeEvaluateMath(expr = "") {
   return val;
 }
 
-async function downloadMovieVideoBuffer(queryText = "") {
-  const cleanQuery = String(queryText || "").trim();
-  if (!cleanQuery) {
-    throw new Error("مووی یا ویڈیو کا نام یا لنک لکھیں، مثلاً: `.movie Jawan trailer`");
-  }
-
-  const workDir = fs.mkdtempSync(path.join(TEMP_ROOT, "movie-"));
-  const rawOutTemplate = path.join(workDir, "video.%(ext)s");
-  const finalMp4 = path.join(workDir, "final_movie.mp4");
-
-  try {
-    const inputArg = /^https?:\/\//i.test(cleanQuery)
-      ? cleanQuery
-      : `ytsearch1:${cleanQuery}`;
-
-    await execFileAsync(
-      "yt-dlp",
-      [
-        "--no-playlist",
-        "-f",
-        "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-        "--merge-output-format",
-        "mp4",
-        "-o",
-        rawOutTemplate,
-        inputArg,
-      ],
-      { timeout: 120000 }
-    );
-
-    const files = fs.readdirSync(workDir);
-    const downloadedFile = files.find((f) => f.startsWith("video.") && !f.endsWith(".part"));
-    if (!downloadedFile) {
-      throw new Error("ویڈیو فائل ڈاؤن لوڈ نہیں ہو سکی۔");
-    }
-
-    const inputPath = path.join(workDir, downloadedFile);
-    const maxDirectBytes = 60 * 1024 * 1024;
-    const stat = fs.statSync(inputPath);
-
-    if (stat.size <= maxDirectBytes) {
-      return {
-        buffer: fs.readFileSync(inputPath),
-        title: cleanQuery,
-      };
-    }
-
-    await execFileAsync(
-      "ffmpeg",
-      [
-        "-y",
-        "-i",
-        inputPath,
-        "-vf",
-        "scale='min(854,iw)':-2",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "fast",
-        "-crf",
-        "28",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
-        "-fs",
-        "60M",
-        finalMp4,
-      ],
-      { timeout: 180000 }
-    );
-
-    if (!fs.existsSync(finalMp4)) {
-      throw new Error("ویڈیو سائز بہت بڑا ہے اور کمپریس نہیں ہو سکی۔");
-    }
-
-    return {
-      buffer: fs.readFileSync(finalMp4),
-      title: cleanQuery,
-    };
-  } finally {
-    fs.rmSync(workDir, { recursive: true, force: true });
-  }
-}
-
 async function processMediaCommand(sock, chatId, msg, result) {
   const candidates = [result.quotedMsg?.message, msg?.message].filter(Boolean);
   let downloaded = null;
@@ -1203,14 +1131,50 @@ async function processMediaCommand(sock, chatId, msg, result) {
   if (!downloaded || !downloaded.buffer?.length) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ کسی تصویر یا ویڈیو کے ساتھ یا اس کا ریپلائی کر کے `.s` یا `.sticker` بھیجیں۔" },
+      { text: "❌ کسی تصویر، ویڈیو یا آڈیو کا ریپلائی کر کے `.s` یا `.vs` بھیجیں۔" },
       { quoted: msg }
     );
     return;
   }
 
+  const effectiveKind = result.mediaType || downloaded.kind || "image";
+  const wantSound =
+    result.tool === "vs" ||
+    result.tool === "vsticker" ||
+    effectiveKind === "video" ||
+    effectiveKind === "audio" ||
+    downloaded.kind === "video" ||
+    downloaded.kind === "audio";
+
   try {
-    const stickerBuf = await buildStickerBuffer(downloaded.buffer, downloaded.kind);
+    if (wantSound && typeof buildSoundStickerPack === "function") {
+      const pack = await buildSoundStickerPack(downloaded.buffer, effectiveKind, true);
+      const payload = {
+        sticker: pack.stickerBuffer,
+        mimetype: "image/webp",
+      };
+      if (pack.soundBuffer && pack.soundBuffer.byteLength > 256) {
+        payload.sound = pack.soundBuffer;
+      }
+
+      await sock.sendMessage(chatId, payload, { quoted: msg }).catch(async () => {
+        await sock.sendMessage(
+          chatId,
+          { sticker: pack.stickerBuffer, mimetype: "image/webp" },
+          { quoted: msg }
+        );
+        if (pack.soundBuffer && pack.soundBuffer.byteLength > 256) {
+          await sock.sendMessage(
+            chatId,
+            { audio: pack.soundBuffer, mimetype: pack.soundMimetype || "audio/ogg; codecs=opus", ptt: true },
+            { quoted: msg }
+          );
+        }
+      });
+      return;
+    }
+
+    const stickerBuf = await buildStickerBuffer(downloaded.buffer, effectiveKind);
     await sock.sendMessage(chatId, { sticker: stickerBuf, mimetype: "image/webp" }, { quoted: msg });
   } catch (err) {
     await sock.sendMessage(
@@ -1407,6 +1371,7 @@ async function attachSocketEvents(sock, cleanNumber) {
                   "🔗 *ANTI-LINK ENABLED*",
                   "• *1st Link:* Deleted + Warning (1/2)",
                   "• *2nd Link:* Deleted + Removed from group",
+                  "• *Bypass:* Owner & Group Admins allowed",
                 ].join("\n"),
               },
               { quoted: msg }
@@ -1450,6 +1415,42 @@ async function attachSocketEvents(sock, cleanNumber) {
           if (OWNER_ONLY_COMMANDS.has(parsedDirect.command) && !owner) continue;
 
           await sendReactionEmoji(sock, chatId, msg.key, COMMAND_REACTIONS[parsedDirect.command] || "⚡");
+
+          if (parsedDirect.command === "dp") {
+            const targetJid =
+              resolveTargetJid(quotedMsg, mentionedJids, parsedDirect.rawArgs) ||
+              (isGroup ? senderId : chatId);
+
+            if (!targetJid || typeof sock.profilePictureUrl !== "function") {
+              await sock.sendMessage(
+                chatId,
+                { text: "❌ کسی کے میسج کا ریپلائی کر کے یا نمبر/مینشن کے ساتھ `.dp` لکھیں۔" },
+                { quoted: msg }
+              );
+              continue;
+            }
+
+            try {
+              const ppUrl = await sock.profilePictureUrl(targetJid, "image");
+              const targetNum = normalizeJidUser(targetJid);
+              await sock.sendMessage(
+                chatId,
+                {
+                  image: { url: ppUrl },
+                  caption: `🖼️ *PROFILE PICTURE*\n• *User:* ${targetNum ? `@${targetNum}` : targetJid}`,
+                  mentions: targetJid.endsWith("@s.whatsapp.net") ? [targetJid] : [],
+                },
+                { quoted: msg }
+              );
+            } catch {
+              await sock.sendMessage(
+                chatId,
+                { text: "❌ اس یوزر یا چیٹ کی DP نہیں مل سکی (شاید DP لگی نہیں ہے یا پرائیویٹ ہے)۔" },
+                { quoted: msg }
+              );
+            }
+            continue;
+          }
 
           if (parsedDirect.command === "alive") {
             await sock.sendMessage(
@@ -2228,44 +2229,6 @@ async function attachSocketEvents(sock, cleanNumber) {
             continue;
           }
 
-          if (parsedDirect.command === "movie") {
-            const query = String(parsedDirect.rawArgs || "").trim() || extractQuotedText(quotedMsg?.message);
-            if (!query) {
-              await sock.sendMessage(
-                chatId,
-                { text: "❌ مووی یا ویڈیو کا نام یا لنک لکھیں، مثلاً: `.movie Pathaan trailer`" },
-                { quoted: msg }
-              );
-              continue;
-            }
-
-            await sock.sendMessage(
-              chatId,
-              { text: `🎬 *DOWNLOADING VIDEO:* *${query}*\nبراہِ کرم تھوڑا انتظار کریں...` },
-              { quoted: msg }
-            );
-
-            try {
-              const vid = await downloadMovieVideoBuffer(query);
-              await sock.sendMessage(
-                chatId,
-                {
-                  video: vid.buffer,
-                  mimetype: "video/mp4",
-                  caption: `🎬 *${vid.title}*`,
-                },
-                { quoted: msg }
-              );
-            } catch (err) {
-              await sock.sendMessage(
-                chatId,
-                { text: `❌ ویڈیو منگوانے میں مسئلہ آیا: ${err?.message || "Download failed"}` },
-                { quoted: msg }
-              );
-            }
-            continue;
-          }
-
           if (parsedDirect.command === "tagall") {
             await handleBeautifulTagAll(sock, chatId, msg, parsedDirect.rawArgs);
             continue;
@@ -2342,8 +2305,12 @@ async function attachSocketEvents(sock, cleanNumber) {
             continue;
           }
 
-          if (parsedDirect.command === "sticker") {
-            await processMediaCommand(sock, chatId, msg, { tool: "s", quotedMsg, mediaType });
+          if (parsedDirect.command === "sticker" || parsedDirect.command === "vsticker") {
+            await processMediaCommand(sock, chatId, msg, {
+              tool: parsedDirect.command === "vsticker" ? "vs" : "s",
+              quotedMsg,
+              mediaType,
+            });
             continue;
           }
 
