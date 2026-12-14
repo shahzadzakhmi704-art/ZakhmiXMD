@@ -26,6 +26,8 @@ const DEFAULT_CHANNEL_URL = "https://whatsapp.com/channel/0029VbEKCPj0gcfIJkc5XE
 
 const groupWarnings = new Map();
 const afkUsers = new Map();
+const antiLinkEnabledGroups = new Set();
+const antiLinkStrikes = new Map();
 
 const OWNER_ONLY_COMMANDS = new Set([
   "getfile",
@@ -137,12 +139,19 @@ const SHORT_COMMAND_ALIASES = {
   rep: "report",
   poetry: "shayari",
   cd: "countdown",
+  rt: "runtime",
+  del: "delete",
 };
 
 const COMMAND_REACTIONS = {
   menu: "📜",
   owner: "👑",
   me: "✨",
+  alive: "💚",
+  runtime: "⏱️",
+  jid: "🆔",
+  tagadmin: "👮",
+  delete: "🗑️",
   song: "🎶",
   play: "🎵",
   mp3: "🎧",
@@ -217,6 +226,9 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "📜", cmd: "m" },
   { emoji: "👑", cmd: "owner" },
   { emoji: "✨", cmd: "me" },
+  { emoji: "💚", cmd: "alive" },
+  { emoji: "⏱️", cmd: "runtime" },
+  { emoji: "🆔", cmd: "jid" },
   { emoji: "🏓", cmd: "ping" },
   { emoji: "🕰️", cmd: "time" },
   { emoji: "ℹ️", cmd: "info" },
@@ -228,10 +240,12 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "🔡", cmd: "lower" },
   { emoji: "📏", cmd: "length" },
   { emoji: "⏳", cmd: "countdown" },
+  { emoji: "🗑️", cmd: "delete" },
   { emoji: "🖼️", cmd: "getpp" },
   { emoji: "🔊", cmd: "tts" },
   { emoji: "⚡", cmd: "react" },
   { emoji: "👮", cmd: "admins" },
+  { emoji: "👮", cmd: "tagadmin" },
   { emoji: "📣", cmd: "hidetag" },
   { emoji: "📣", cmd: "ht" },
   { emoji: "⚠️", cmd: "warn" },
@@ -389,6 +403,13 @@ function isAuthorizedOwner(senderNum, sessionPhone = "", isFromMe = false) {
   return false;
 }
 
+function containsAnyLink(text = "") {
+  if (!text || typeof text !== "string") return false;
+  return /(https?:\/\/|www\.|chat\.whatsapp\.com\/|whatsapp\.com\/channel\/|t\.me\/|discord\.gg\/|youtube\.com\/|youtu\.be\/|instagram\.com\/|tiktok\.com\/|facebook\.com\/)/i.test(
+    text
+  );
+}
+
 function setSessionStatus(phone, status, extra = {}) {
   const prev = sessionStatusByPhone.get(phone) || {
     phone,
@@ -489,6 +510,9 @@ function buildStyledBotMenu(state) {
         "m",
         "owner",
         "me",
+        "alive",
+        "runtime",
+        "jid",
         "ping",
         "time",
         "info",
@@ -500,6 +524,7 @@ function buildStyledBotMenu(state) {
         "lower",
         "length",
         "countdown",
+        "delete",
         "getpp",
         "tts",
         "react",
@@ -510,6 +535,7 @@ function buildStyledBotMenu(state) {
       "2. GROUP MANAGEMENT",
       pick([
         "admins",
+        "tagadmin",
         "hidetag",
         "ht",
         "warn",
@@ -725,6 +751,81 @@ async function fetchGroupMetaSafe(sock, chatId) {
     await sleep(350);
   }
   return null;
+}
+
+async function handleAntiLinkEnforcement(sock, chatId, msg, senderId, senderNum, text, isSessionSelf) {
+  if (!chatId.endsWith("@g.us")) return false;
+  if (!antiLinkEnabledGroups.has(chatId)) return false;
+  if (!containsAnyLink(text)) return false;
+
+  // Delete the link message immediately if supported
+  if (typeof sock.sendMessage === "function" && msg?.key) {
+    await sock.sendMessage(chatId, { delete: msg.key }).catch(() => {});
+  }
+
+  // If sent from bot/owner's own session, delete link and warn clearly without kicking own session
+  if (isSessionSelf) {
+    await sock.sendMessage(chatId, {
+      text: [
+        "⚠️ *ANTI-LINK ALERT*",
+        "Links are not allowed in this group.",
+        "The link message has been deleted.",
+        "*(Note: Bot/owner session was not kicked.)*",
+      ].join("\n"),
+    });
+    return true;
+  }
+
+  const strikeKey = `${chatId}:${senderNum || senderId}`;
+  const prevStrikes = antiLinkStrikes.get(strikeKey) || 0;
+  const nextStrikes = prevStrikes + 1;
+  antiLinkStrikes.set(strikeKey, nextStrikes);
+
+  const mentionTarget = senderId || (senderNum ? `${senderNum}@s.whatsapp.net` : "");
+  const displayUser = senderNum ? `@${senderNum}` : "Member";
+
+  if (nextStrikes === 1) {
+    await sock.sendMessage(chatId, {
+      text: [
+        "⚠️ *WARNING (1/2) — LINKS NOT ALLOWED*",
+        `User: ${displayUser}`,
+        "Sharing links is strictly prohibited in this group.",
+        "Your link has been *deleted*. If you send a link a *second time*, you will be *kicked* from the group.",
+      ].join("\n"),
+      mentions: mentionTarget ? [mentionTarget] : [],
+    });
+    return true;
+  }
+
+  // Second link strike: reset counter, kick user from group, and announce clearly in English
+  antiLinkStrikes.set(strikeKey, 0);
+  let kicked = false;
+  if (mentionTarget && typeof sock.groupParticipantsUpdate === "function") {
+    try {
+      await sock.groupParticipantsUpdate(chatId, [mentionTarget], "remove");
+      kicked = true;
+    } catch {
+      kicked = false;
+    }
+  }
+
+  await sock.sendMessage(chatId, {
+    text: kicked
+      ? [
+          "🚫 *FINAL WARNING (2/2) — USER KICKED*",
+          `User: ${displayUser}`,
+          "You sent a link again after your first warning.",
+          "Your link has been *deleted* and you have been *kicked* from the group.",
+        ].join("\n")
+      : [
+          "🚫 *FINAL WARNING (2/2) — LINK VIOLATION*",
+          `User: ${displayUser}`,
+          "You sent a link again after your first warning.",
+          "Your link has been *deleted*. Please make sure the bot is *Group Admin* to kick members.",
+        ].join("\n"),
+    mentions: mentionTarget ? [mentionTarget] : [],
+  });
+  return true;
 }
 
 async function downloadBaileysMediaBuffer(messageObj) {
@@ -1121,19 +1222,140 @@ async function attachSocketEvents(sock, cleanNumber) {
         if (blocked.has(senderNum) && !owner) continue;
         if (isPrivateMode && !owner && !allowed.has(senderNum)) continue;
 
-        const cdKey = `${senderNum || chatId}:${msg.key.id || ""}`;
-        if (userCommandCooldown.has(cdKey)) continue;
-        userCommandCooldown.set(cdKey, Date.now());
-
         const { text, hasMedia, mediaType, quotedMsg, mentionedJids } = extractTextAndMedia(msg);
         if (!text.trim() && !hasMedia) continue;
         const trimmedText = text.trim();
         const parsedDirect = parseCommand(trimmedText, state.prefix || ".");
 
+        // Handle .antilink command before anti-link enforcement so user can turn it on/off
+        if (parsedDirect && parsedDirect.command === "antilink") {
+          const cdKey = `${senderNum || chatId}:${msg.key.id || ""}`;
+          if (userCommandCooldown.has(cdKey)) continue;
+          userCommandCooldown.set(cdKey, Date.now());
+
+          await sendReactionEmoji(sock, chatId, msg.key, COMMAND_REACTIONS.antilink || "🔗");
+          if (!isGroup) {
+            await sock.sendMessage(chatId, { text: "❌ Anti-link command only works in groups." }, { quoted: msg });
+            continue;
+          }
+          const sub = String(parsedDirect.args[0] || "").toLowerCase();
+          if (sub === "on" || sub === "enable") {
+            antiLinkEnabledGroups.add(chatId);
+            await sock.sendMessage(
+              chatId,
+              {
+                text: [
+                  "🔗 *ANTI-LINK ENABLED*",
+                  "1st link: Link *deleted* + *Warning (1/2)* in English.",
+                  "2nd link: Link *deleted* + *Kicked* from group.",
+                ].join("\n"),
+              },
+              { quoted: msg }
+            );
+          } else if (sub === "off" || sub === "disable") {
+            antiLinkEnabledGroups.delete(chatId);
+            await sock.sendMessage(chatId, { text: "🔓 *ANTI-LINK DISABLED* for this group." }, { quoted: msg });
+          } else {
+            const active = antiLinkEnabledGroups.has(chatId);
+            await sock.sendMessage(
+              chatId,
+              { text: `🔗 *ANTI-LINK STATUS:* *${active ? "ON" : "OFF"}*\nUse: \`.antilink on\` or \`.antilink off\`` },
+              { quoted: msg }
+            );
+          }
+          continue;
+        }
+
+        // Enforce Anti-Link (Delete + 1st Warning, Delete + 2nd Kick)
+        if (isGroup && !parsedDirect) {
+          const handledLink = await handleAntiLinkEnforcement(
+            sock,
+            chatId,
+            msg,
+            senderId,
+            senderNum,
+            trimmedText,
+            isSessionSelf
+          );
+          if (handledLink) continue;
+        }
+
+        const cdKey = `${senderNum || chatId}:${msg.key.id || ""}`;
+        if (userCommandCooldown.has(cdKey)) continue;
+        userCommandCooldown.set(cdKey, Date.now());
+
         if (parsedDirect) {
           if (OWNER_ONLY_COMMANDS.has(parsedDirect.command) && !owner) continue;
 
           await sendReactionEmoji(sock, chatId, msg.key, COMMAND_REACTIONS[parsedDirect.command] || "⚡");
+
+          if (parsedDirect.command === "alive") {
+            await sock.sendMessage(
+              chatId,
+              {
+                text: [
+                  "💚 *BOT IS ALIVE & RUNNING*",
+                  `🤖 *Bot*     : ${state?.botName || "Shahzad Zakhmi 007"}`,
+                  `⏱️ *Uptime*  : ${formatUptimeReadable(Date.now() - startTime)}`,
+                  `🌐 *Mode*    : ${getBotMode()}`,
+                ].join("\n"),
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "runtime") {
+            await sock.sendMessage(
+              chatId,
+              { text: `⏱️ *BOT RUNTIME:* *${formatUptimeReadable(Date.now() - startTime)}*` },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "jid") {
+            const targetJid = quotedMsg?.key?.participant || chatId;
+            await sock.sendMessage(
+              chatId,
+              { text: `🆔 *JID INFO*\n\n*Chat JID:* ${chatId}\n*Target JID:* ${targetJid}` },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "tagadmin") {
+            if (!isGroup) {
+              await sock.sendMessage(chatId, { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+              continue;
+            }
+            const meta = await fetchGroupMetaSafe(sock, chatId);
+            const admins = (meta?.participants || []).filter((p) => p?.admin || p?.isAdmin || p?.isSuperAdmin);
+            const jids = admins.map((p) => p?.id || p?.jid || p?.lid).filter(Boolean);
+            const note = String(parsedDirect.rawArgs || "").trim() || "Attention Admins!";
+            await sock.sendMessage(
+              chatId,
+              {
+                text:
+                  jids.length > 0
+                    ? `👮 *CALLING ADMINS*\n📝 *Note:* ${note}\n\n${jids.map((j) => `• @${normalizeJidUser(j)}`).join("\n")}`
+                    : "⚠️ کوئی ایڈمن نہیں ملا۔",
+                mentions: jids,
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "delete") {
+            if (!quotedMsg?.key) {
+              await sock.sendMessage(chatId, { text: "❌ کسی میسج کا ریپلائی کر کے `.del` یا `.delete` لکھیں۔" }, { quoted: msg });
+              continue;
+            }
+            await sock.sendMessage(chatId, { delete: quotedMsg.key }).catch(() => {});
+            await sock.sendMessage(chatId, { delete: msg.key }).catch(() => {});
+            continue;
+          }
 
           if (parsedDirect.command === "mode") {
             const arg = String(parsedDirect.args[0] || "").toLowerCase();
