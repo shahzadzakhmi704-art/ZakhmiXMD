@@ -107,6 +107,8 @@ const SHORT_COMMAND_ALIASES = {
   wl: "welcome",
   tomp3: "mp3",
   toaudio: "mp3",
+  toimg: "image",
+  photo: "image",
 };
 
 const COMMAND_REACTIONS = {
@@ -117,6 +119,7 @@ const COMMAND_REACTIONS = {
   play: "🎵",
   mp3: "🎧",
   sticker: "🎨",
+  image: "🖼️",
   vv: "👁️",
   antidelete: "🛡️",
   antilink: "🔗",
@@ -165,6 +168,7 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "🔗", cmd: "al" },
   { emoji: "🎨", cmd: "sticker" },
   { emoji: "🎨", cmd: "s" },
+  { emoji: "🖼️", cmd: "image" },
   { emoji: "🎧", cmd: "mp3" },
   { emoji: "👁️", cmd: "vv" },
   { emoji: "🎵", cmd: "play" },
@@ -226,7 +230,7 @@ function isAuthorizedOwner(senderNum, sessionPhone = "", isFromMe = false) {
   const ownerNum = getConfiguredOwnerNumber();
   if (ownerNum && senderNum && senderNum === ownerNum) return true;
   if (sessionPhone && senderNum && senderNum === normalizePhone(sessionPhone)) return true;
-  if (!ownerNum && isFromMe) return true;
+  if (isFromMe) return true;
   return false;
 }
 
@@ -390,7 +394,7 @@ function buildStyledBotMenu(state) {
       pick(["kick", "k", "kickall", "tagall", "tg", "antidelete", "ad", "antilink", "al"]),
       prefixVal
     ),
-    ...formatMenuSection("3. MEDIA & STICKERS", pick(["sticker", "s", "mp3", "vv"]), prefixVal),
+    ...formatMenuSection("3. MEDIA & STICKERS", pick(["sticker", "s", "image", "mp3", "vv"]), prefixVal),
     ...formatMenuSection("4. MUSIC & SEARCH", pick(["play", "p", "song"]), prefixVal),
     ...formatMenuSection(
       "5. SYSTEM & PAIR",
@@ -456,6 +460,7 @@ function unwrapViewOnceMessage(messageObj) {
   if (messageObj.viewOnceMessageV2Extension?.message)
     return unwrapViewOnceMessage(messageObj.viewOnceMessageV2Extension.message);
   if (messageObj.viewOnceMessage?.message) return unwrapViewOnceMessage(messageObj.viewOnceMessage.message);
+  if (messageObj.ephemeralMessage?.message) return unwrapViewOnceMessage(messageObj.ephemeralMessage.message);
   return messageObj;
 }
 
@@ -471,6 +476,8 @@ function extractTextAndMedia(msg) {
     m.audioMessage?.contextInfo ||
     m.stickerMessage?.contextInfo ||
     rawM.extendedTextMessage?.contextInfo ||
+    rawM.imageMessage?.contextInfo ||
+    rawM.videoMessage?.contextInfo ||
     null;
 
   const mentionedJids = Array.isArray(contextInfo?.mentionedJid) ? contextInfo.mentionedJid : [];
@@ -539,10 +546,126 @@ async function downloadBaileysMediaBuffer(messageObj) {
       chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     }
     if (chunks.length > 0) {
-      return { buffer: Buffer.concat(chunks), kind: mediaKind };
+      return { buffer: Buffer.concat(chunks), kind: mediaKind, content };
     }
   }
   return null;
+}
+
+async function revealViewOnceMedia(sock, chatId, msg, quotedMsg) {
+  const candidates = [quotedMsg?.message, msg?.message].filter(Boolean);
+  let found = null;
+
+  for (const rawObj of candidates) {
+    const unwrapped = unwrapViewOnceMessage(rawObj);
+    if (!unwrapped) continue;
+    const dl = await downloadBaileysMediaBuffer(unwrapped);
+    if (dl && dl.buffer && dl.buffer.length > 64) {
+      found = dl;
+      break;
+    }
+  }
+
+  if (!found) {
+    await sock.sendMessage(
+      chatId,
+      { text: "❌ کسی View Once تصویر، ویڈیو یا وائس کا ریپلائی کر کے `.vv` لکھیں۔" },
+      { quoted: msg }
+    );
+    return;
+  }
+
+  if (found.kind === "image") {
+    await sock.sendMessage(
+      chatId,
+      { image: found.buffer, caption: "👁️ *VIEW ONCE REVEALED*" },
+      { quoted: msg }
+    );
+  } else if (found.kind === "video") {
+    await sock.sendMessage(
+      chatId,
+      { video: found.buffer, caption: "👁️ *VIEW ONCE REVEALED*" },
+      { quoted: msg }
+    );
+  } else if (found.kind === "audio") {
+    const isPtt = Boolean(found.content?.ptt);
+    const mime = found.content?.mimetype || (isPtt ? "audio/ogg; codecs=opus" : "audio/mpeg");
+    await sock.sendMessage(
+      chatId,
+      { audio: found.buffer, mimetype: mime, ptt: isPtt },
+      { quoted: msg }
+    );
+  } else {
+    await sock.sendMessage(
+      chatId,
+      {
+        document: found.buffer,
+        mimetype: found.content?.mimetype || "application/octet-stream",
+        fileName: found.content?.fileName || "viewonce-media",
+      },
+      { quoted: msg }
+    );
+  }
+}
+
+async function convertStickerToImage(sock, chatId, msg, quotedMsg) {
+  const candidates = [quotedMsg?.message, msg?.message].filter(Boolean);
+  let stickerDl = null;
+
+  for (const rawObj of candidates) {
+    const unwrapped = unwrapViewOnceMessage(rawObj);
+    if (unwrapped?.stickerMessage) {
+      const got = await downloadBaileysMediaBuffer(unwrapped);
+      if (got && got.buffer && got.buffer.length > 64) {
+        stickerDl = got;
+        break;
+      }
+    }
+  }
+
+  if (!stickerDl) {
+    await sock.sendMessage(
+      chatId,
+      { text: "❌ کسی اسٹیکر کا ریپلائی کر کے `.image` لکھیں۔" },
+      { quoted: msg }
+    );
+    return;
+  }
+
+  const workDir = fs.mkdtempSync(path.join(TEMP_ROOT, "st2img-"));
+  const inWebp = path.join(workDir, "sticker.webp");
+  const outPng = path.join(workDir, "image.png");
+
+  try {
+    fs.writeFileSync(inWebp, stickerDl.buffer);
+    await execFileAsync(
+      "ffmpeg",
+      ["-y", "-i", inWebp, "-frames:v", "1", outPng],
+      { timeout: 30000 }
+    );
+
+    if (!fs.existsSync(outPng)) {
+      throw new Error("Could not convert sticker to image.");
+    }
+    const imgBuf = fs.readFileSync(outPng);
+    if (!imgBuf || imgBuf.length < 256) {
+      throw new Error("Converted image is empty.");
+    }
+
+    await sock.sendMessage(
+      chatId,
+      { image: imgBuf, caption: "🖼️ *STICKER TO IMAGE*" },
+      { quoted: msg }
+    );
+  } catch (err) {
+    await sock.sendMessage(
+      chatId,
+      { text: `❌ اسٹیکر سے تصویر نہیں بن سکی (${err?.message || "toimage failed"})۔` },
+      { quoted: msg }
+    );
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
 }
 
 async function processMediaCommand(sock, chatId, msg, result) {
@@ -734,7 +857,7 @@ async function fetchSongMetaAndCover(query) {
       `ytsearch1:${cleanQuery}`
     );
 
-    const { stdout } = await execFileAsync("yt-dlp", args, { timeout: 30000 });
+    const { stdout } = await execFileAsync("yt-dlp", args, { timeout: 15000 });
     const firstLine =
       String(stdout || "")
         .split(/\r?\n/)
@@ -780,7 +903,7 @@ async function sendSongWithDetails(sock, chatId, msg, query) {
   }
 
   const [track, meta] = await Promise.all([
-    getSongTrack(cleanQuery),
+    getSongTrack(cleanQuery).catch(() => ({ ok: false, title: cleanQuery })),
     fetchSongMetaAndCover(cleanQuery),
   ]);
 
@@ -1027,6 +1150,7 @@ async function attachSocketEvents(sock, cleanNumber) {
         const owner = Boolean(isAuthorizedOwner(senderNum, cleanNumber, isSessionSelf));
         const isPrivateMode = getBotMode() === "PRIVATE";
 
+        // In PRIVATE mode: complete silence for non-owners (no reactions, no replies, no actions)
         if (isPrivateMode && !owner) continue;
 
         const blocked = new Set(state.blockedUsers || []);
@@ -1078,7 +1202,7 @@ async function attachSocketEvents(sock, cleanNumber) {
 
         const cdKey = `${senderNum || chatId}`;
         const nowTs = Date.now();
-        if (nowTs - (userCommandCooldown.get(cdKey) || 0) < 250) continue;
+        if (nowTs - (userCommandCooldown.get(cdKey) || 0) < 120) continue;
         userCommandCooldown.set(cdKey, nowTs);
 
         const parsedDirect = parseCommand(trimmedText, state.prefix || ".");
@@ -1087,6 +1211,16 @@ async function attachSocketEvents(sock, cleanNumber) {
           if (OWNER_ONLY_COMMANDS.has(parsedDirect.command) && !owner) continue;
 
           await sendReactionEmoji(sock, chatId, msg.key, COMMAND_REACTIONS[parsedDirect.command] || "⚡");
+
+          if (parsedDirect.command === "vv") {
+            await revealViewOnceMedia(sock, chatId, msg, quotedMsg);
+            continue;
+          }
+
+          if (parsedDirect.command === "image") {
+            await convertStickerToImage(sock, chatId, msg, quotedMsg);
+            continue;
+          }
 
           if (parsedDirect.command === "mp3") {
             await convertQuotedVideoToMp3(sock, chatId, msg, quotedMsg);
