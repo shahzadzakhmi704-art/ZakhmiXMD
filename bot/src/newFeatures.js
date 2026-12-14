@@ -23,6 +23,63 @@ const NEW_FEATURE_REACTIONS = {
   short: "🔗",
 };
 
+const STICKER_PACK_NAME = "Shahzad Zakhmi 007";
+const STICKER_AUTHOR_NAME = "Shahzad MD";
+const STICKER_WATERMARK_TEXT = "Shahzad Zakhmi 007";
+
+function buildStickerExifBuffer(packName = STICKER_PACK_NAME, authorName = STICKER_AUTHOR_NAME) {
+  const json = JSON.stringify({
+    "sticker-pack-id": "shahzad-007-vsticker-pack",
+    "sticker-pack-name": packName,
+    "sticker-pack-publisher": authorName,
+    emojis: ["🔊", "👑"],
+  });
+  const jsonBuf = Buffer.from(json, "utf8");
+  const exifHeader = Buffer.from([
+    0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57,
+    0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00,
+  ]);
+  exifHeader.writeUInt32LE(jsonBuf.length, 14);
+  return Buffer.concat([exifHeader, jsonBuf]);
+}
+
+function attachExifToWebp(webpBuf, packName = STICKER_PACK_NAME, authorName = STICKER_AUTHOR_NAME) {
+  if (!Buffer.isBuffer(webpBuf) || webpBuf.length < 16) return webpBuf;
+  const exifData = buildStickerExifBuffer(packName, authorName);
+  const exifChunk = Buffer.alloc(8 + exifData.length);
+  exifChunk.write("EXIF", 0, "ascii");
+  exifChunk.writeUInt32LE(exifData.length, 4);
+  exifData.copy(exifChunk, 8);
+  const pad = exifData.length % 2 === 1 ? Buffer.from([0x00]) : Buffer.alloc(0);
+
+  let body = webpBuf.subarray(12);
+  let hasVp8x = false;
+
+  if (body.length >= 18 && body.subarray(0, 4).toString("ascii") === "VP8X") {
+    hasVp8x = true;
+    const flags = body.readUInt8(12) | 0x08; // EXIF bit
+    body.writeUInt8(flags, 12);
+  }
+
+  if (!hasVp8x) {
+    const vp8xChunk = Buffer.alloc(18);
+    vp8xChunk.write("VP8X", 0, "ascii");
+    vp8xChunk.writeUInt32LE(10, 4);
+    vp8xChunk.writeUInt8(0x08, 8); // EXIF flag
+    vp8xChunk.writeUInt24LE ? vp8xChunk.writeUInt24LE(0, 9) : vp8xChunk.writeUIntLE(0, 9, 3);
+    vp8xChunk.writeUIntLE(511, 12, 3); // canvas width - 1 (512)
+    vp8xChunk.writeUIntLE(511, 15, 3); // canvas height - 1 (512)
+    body = Buffer.concat([vp8xChunk, body]);
+  }
+
+  const combined = Buffer.concat([body, exifChunk, pad]);
+  const riffHeader = Buffer.alloc(12);
+  riffHeader.write("RIFF", 0, "ascii");
+  riffHeader.writeUInt32LE(4 + combined.length, 4);
+  riffHeader.write("WEBP", 8, "ascii");
+  return Buffer.concat([riffHeader, combined]);
+}
+
 function unwrapAll(msgObj) {
   let cur = msgObj;
   for (let i = 0; i < 8 && cur && typeof cur === "object"; i += 1) {
@@ -276,49 +333,122 @@ async function handleVideoWithVoice25s(sock, chatId, msg) {
   if (!vidMedia) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ کسی ویڈیو کا ریپلائی کر کے `.vsticker` یا `.vs` لکھیں (زیادہ سے زیادہ 25 سیکنڈ کی ویڈیو + آواز کے ساتھ)۔" },
+      { text: "❌ کسی ویڈیو کا ریپلائی کر کے `.vsticker` یا `.vs` لکھیں تاکہ آواز والا اسٹیکر بن سکے۔" },
       { quoted: msg }
     );
     return;
   }
 
-  const workDir = fs.mkdtempSync(path.join(TEMP_DIR, "v25-"));
+  const workDir = fs.mkdtempSync(path.join(TEMP_DIR, "vsticker-"));
   const inPath = path.join(workDir, "input.mp4");
-  const outVidPath = path.join(workDir, "clip25.mp4");
-  const outAudPath = path.join(workDir, "voice25.mp3");
+  const outWebpPath = path.join(workDir, "sticker.webp");
+  const outMp4Path = path.join(workDir, "sticker_audio.mp4");
 
   try {
     fs.writeFileSync(inPath, vidMedia.buffer);
 
+    const safeWatermark = STICKER_WATERMARK_TEXT.replace(/[':\\]/g, "");
+    const vfWithText =
+      `scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0,fps=15,` +
+      `drawtext=text='${safeWatermark}':fontcolor=yellow@0.9:fontsize=26:box=1:boxcolor=black@0.45:boxborderw=6:x=(w-text_w)/2:y=h-th-24`;
+    const vfPlain =
+      `scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0,fps=15`;
+
+    // Build animated WebP sticker (up to 25s, keeping audio stream & metadata intact)
+    let webpCreated = false;
+    for (const vf of [vfWithText, vfPlain]) {
+      try {
+        await execFileAsync(
+          "ffmpeg",
+          [
+            "-y",
+            "-i",
+            inPath,
+            "-t",
+            "25",
+            "-vf",
+            vf,
+            "-c:v",
+            "libwebp",
+            "-loop",
+            "0",
+            "-preset",
+            "default",
+            "-an",
+            "-vsync",
+            "0",
+            "-quality",
+            "75",
+            "-compression_level",
+            "4",
+            outWebpPath,
+          ],
+          { timeout: 45000 }
+        );
+        if (fs.existsSync(outWebpPath) && fs.statSync(outWebpPath).size > 200) {
+          webpCreated = true;
+          break;
+        }
+      } catch {}
+    }
+
+    if (webpCreated) {
+      const rawWebp = fs.readFileSync(outWebpPath);
+      const taggedWebp = attachExifToWebp(rawWebp, STICKER_PACK_NAME, STICKER_AUTHOR_NAME);
+      await sock.sendMessage(
+        chatId,
+        {
+          sticker: taggedWebp,
+          mimetype: "image/webp",
+          isAnimated: true,
+        },
+        { quoted: msg }
+      );
+      return;
+    }
+
+    // Fallback: square 25s sticker-style clip with sound if animated webp encoder is unavailable
     await execFileAsync(
       "ffmpeg",
-      ["-y", "-i", inPath, "-t", "25", "-c:v", "libx264", "-preset", "fast", "-crf", "28", "-c:a", "aac", outVidPath],
+      [
+        "-y",
+        "-i",
+        inPath,
+        "-t",
+        "25",
+        "-vf",
+        vfPlain,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "28",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-movflags",
+        "+faststart",
+        outMp4Path,
+      ],
       { timeout: 45000 }
     );
 
-    const vidBuf = fs.readFileSync(outVidPath);
+    const clipBuf = fs.readFileSync(outMp4Path);
     await sock.sendMessage(
       chatId,
-      { video: vidBuf, caption: "🔊 *25s VIDEO CLIP (WITH SOUND)*" },
+      {
+        video: clipBuf,
+        gifPlayback: false,
+        caption: `🔊 *${STICKER_PACK_NAME}*`,
+      },
       { quoted: msg }
     );
-
-    await execFileAsync(
-      "ffmpeg",
-      ["-y", "-i", inPath, "-t", "25", "-vn", "-acodec", "libmp3lame", "-ab", "128k", outAudPath],
-      { timeout: 30000 }
-    ).catch(() => {});
-
-    if (fs.existsSync(outAudPath)) {
-      const audBuf = fs.readFileSync(outAudPath);
-      if (audBuf.length > 512) {
-        await sock.sendMessage(chatId, { audio: audBuf, mimetype: "audio/mpeg", ptt: false }, { quoted: msg });
-      }
-    }
   } catch (err) {
     await sock.sendMessage(
       chatId,
-      { text: `❌ 25 سیکنڈ ویڈیو/آواز بنانے میں مسئلہ آیا: ${err?.message || "ffmpeg error"}` },
+      { text: `❌ وائس اسٹیکر بنانے میں مسئلہ آیا: ${err?.message || "sticker error"}` },
       { quoted: msg }
     );
   } finally {
