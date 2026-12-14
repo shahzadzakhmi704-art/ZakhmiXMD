@@ -1,19 +1,21 @@
 FROM node:20-bookworm-slim
 
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg python3 curl ca-certificates \
-  && curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
-  && chmod a+rx /usr/local/bin/yt-dlp \
-  && rm -rf /var/lib/apt/lists/*
+ENV DEBIAN_FRONTEND=noninteractive
 
-WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    python3 \
+    ca-certificates \
+    curl \
+    && curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
+    && chmod a+rx /usr/local/bin/yt-dlp \
+    && rm -rf /var/lib/apt/lists/*
 
-COPY package*.json .npmrc* ./
-RUN npm install --omit=dev --no-audit --no-fund
+WORKDIR /app/bot
 
-COPY . .
+COPY bot/package.json bot/.npmrc* ./
+RUN npm install --omit=dev --legacy-peer-deps
 
-ENV NODE_ENV=production
-ENV PORT=8080
+COPY bot/ ./
 
 CMD ["node", "src/index.js"]
