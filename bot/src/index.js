@@ -596,7 +596,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             }
             await sock.sendMessage(
               chatId,
-              { text: `⏳ 30 سیکنڈ میں Pairing code تیار کیا جا رہا ہے برائے *+${targetPhone}*...` },
+              { text: `⏳ Pairing code تیار کیا جا رہا ہے برائے *+${targetPhone}*...` },
               { quoted: msg }
             );
             try {
@@ -749,8 +749,8 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
   if (wantCode) {
     const now = Date.now();
     const lastReq = pairRateLimit.get(cleanNumber) || 0;
-    if (now - lastReq < 30000) {
-      throw new Error("Please wait 30 seconds before requesting another pairing code.");
+    if (now - lastReq < 5000) {
+      throw new Error("Please wait a few seconds before requesting another pairing code.");
     }
     pairRateLimit.set(cleanNumber, now);
   }
@@ -778,7 +778,7 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
   const { version } = await withTimeout(
     fetchLatestBaileysVersion(),
-    15000,
+    10000,
     "WhatsApp version fetch timeout."
   );
 
@@ -792,9 +792,9 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
     auth: state,
     printQRInTerminal: false,
     browser: browserTuple,
-    qrTimeout: 30000,
-    connectTimeoutMs: 30000,
-    defaultQueryTimeoutMs: 30000,
+    qrTimeout: 60000,
+    connectTimeoutMs: 60000,
+    defaultQueryTimeoutMs: 60000,
     markOnlineOnConnect: false,
     syncFullHistory: false,
   });
@@ -825,7 +825,7 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
           startOrPairWhatsAppSession(cleanNumber, { wantCode: false }).catch((err) => {
             lastConnectionError = err?.message || String(err);
           });
-        }, 3000);
+        }, 2500);
       }
     }
   });
@@ -837,11 +837,11 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
     return "STARTED";
   }
 
-  await sleep(30000);
+  await sleep(1500);
   const rawCode = await withTimeout(
     sock.requestPairingCode(cleanNumber),
-    30000,
-    "Pairing code request timed out (30s)."
+    15000,
+    "Pairing code request timed out."
   );
   const cleanCode = String(rawCode || "").replace(/[^A-Z0-9]/gi, "").toUpperCase();
   if (!cleanCode) {
@@ -1063,7 +1063,7 @@ function createWebServer() {
         return;
       }
       btn.disabled = true;
-      showOutput("Generating pairing code (up to 30s) for +" + phone + "...");
+      showOutput("Generating pairing code for +" + phone + "...");
       try {
         const res = await fetch("/api/pair", {
           method: "POST",
