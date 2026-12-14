@@ -3,8 +3,6 @@ const cors = require("cors");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { execFile } = require("child_process");
-const { promisify } = require("util");
 const config = require("./config");
 const { PersistentStore } = require("./store");
 const {
@@ -13,8 +11,9 @@ const {
   execute100Command,
 } = require("./commands100");
 const { handleLiveControlCommand } = require("./liveControl");
+const { getSongTrack } = require("./ytMusic");
+const { buildStickerBuffer } = require("./stickerMaker");
 
-const execFileAsync = promisify(execFile);
 const startTime = Date.now();
 const store = new PersistentStore();
 
@@ -56,13 +55,9 @@ let lastConnectionError = null;
 let meOpusIndex = 0;
 
 const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
-const TEMP_ROOT = path.join(os.tmpdir(), "shahzad-007-media");
-const YT_TEMP_ROOT = path.join(os.tmpdir(), "shahzad-007-yt");
 const MEDIA_FOLDER = path.join(process.cwd(), "bot/media");
 
 fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
-fs.mkdirSync(TEMP_ROOT, { recursive: true });
-fs.mkdirSync(YT_TEMP_ROOT, { recursive: true });
 
 const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
 const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
@@ -411,91 +406,6 @@ async function downloadBaileysMediaBuffer(messageObj) {
   return null;
 }
 
-async function convertBufferWithFfmpeg(inputBuffer, inExt, outExt, extraArgs = []) {
-  const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const inPath = path.join(TEMP_ROOT, `in_${id}.${inExt}`);
-  const outPath = path.join(TEMP_ROOT, `out_${id}.${outExt}`);
-  fs.writeFileSync(inPath, inputBuffer);
-  try {
-    await execFileAsync("ffmpeg", ["-y", "-i", inPath, ...extraArgs, outPath], { timeout: 30000 });
-    if (!fs.existsSync(outPath) || fs.statSync(outPath).size === 0) {
-      throw new Error("Converted output file is empty.");
-    }
-    return fs.readFileSync(outPath);
-  } finally {
-    fs.rmSync(inPath, { force: true });
-    fs.rmSync(outPath, { force: true });
-  }
-}
-
-function isValidWebpBuffer(buf) {
-  return Boolean(
-    buf &&
-      Buffer.isBuffer(buf) &&
-      buf.length >= 24 &&
-      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
-      buf.subarray(8, 12).toString("ascii") === "WEBP"
-  );
-}
-
-async function createRealStickerWebp(inputBuffer, mediaKind) {
-  if (!inputBuffer || !Buffer.isBuffer(inputBuffer) || inputBuffer.length < 20) {
-    throw new Error("Invalid or empty media buffer for sticker conversion.");
-  }
-
-  const webp = await convertBufferWithFfmpeg(
-    inputBuffer,
-    mediaKind === "video" ? "mp4" : "jpg",
-    "webp",
-    mediaKind === "video"
-      ? [
-          "-t",
-          "5",
-          "-vf",
-          "fps=12,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
-          "-vcodec",
-          "libwebp",
-          "-lossless",
-          "0",
-          "-compression_level",
-          "4",
-          "-q:v",
-          "75",
-          "-loop",
-          "0",
-          "-preset",
-          "default",
-          "-an",
-          "-vsync",
-          "0",
-        ]
-      : [
-          "-vf",
-          "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
-          "-vcodec",
-          "libwebp",
-          "-lossless",
-          "0",
-          "-compression_level",
-          "4",
-          "-q:v",
-          "82",
-          "-loop",
-          "0",
-          "-preset",
-          "picture",
-          "-an",
-          "-vsync",
-          "0",
-        ]
-  );
-
-  if (!isValidWebpBuffer(webp)) {
-    throw new Error("FFmpeg did not return a valid WebP sticker.");
-  }
-  return webp;
-}
-
 async function processMediaCommand(sock, chatId, msg, result) {
   const candidates = [result.quotedMsg?.message, msg?.message].filter(Boolean);
   let downloaded = null;
@@ -521,7 +431,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
   }
 
   try {
-    const stickerBuf = await createRealStickerWebp(downloaded.buffer, downloaded.kind);
+    const stickerBuf = await buildStickerBuffer(downloaded.buffer, downloaded.kind);
     await sock.sendMessage(chatId, { sticker: stickerBuf, mimetype: "image/webp" }, { quoted: msg });
   } catch (err) {
     await sock.sendMessage(
@@ -530,200 +440,6 @@ async function processMediaCommand(sock, chatId, msg, result) {
       { quoted: msg }
     );
   }
-}
-
-function formatFullDuration(sec) {
-  const total = Math.max(0, Math.floor(Number(sec || 0)));
-  if (!total) return "Track";
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${String(s).padStart(2, "0")}`;
-}
-
-async function fetchFullSongFromYtDlp(query) {
-  const cleanQuery = String(query || "").trim();
-  if (!cleanQuery) return null;
-
-  const clientVariants = [
-    ["--extractor-args", "youtube:player_client=android"],
-    ["--extractor-args", "youtube:player_client=web"],
-    [],
-  ];
-
-  for (const extraArgs of clientVariants) {
-    let videoInfo = null;
-    try {
-      const { stdout } = await execFileAsync(
-        "yt-dlp",
-        [
-          ...extraArgs,
-          "--no-check-certificates",
-          "--dump-json",
-          "--no-playlist",
-          "--no-warnings",
-          `ytsearch1:${cleanQuery}`,
-        ],
-        { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
-      );
-      const firstLine = String(stdout || "").split(/\r?\n/).find((l) => l.trim());
-      if (firstLine) {
-        videoInfo = JSON.parse(firstLine);
-      }
-    } catch {
-      continue;
-    }
-
-    const targetUrl =
-      videoInfo?.webpage_url ||
-      (videoInfo?.id ? `https://www.youtube.com/watch?v=${videoInfo.id}` : null);
-    if (!targetUrl) continue;
-
-    const tag = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const outTemplate = path.join(YT_TEMP_ROOT, `full_${tag}.%(ext)s`);
-
-    try {
-      await execFileAsync(
-        "yt-dlp",
-        [
-          ...extraArgs,
-          "--no-check-certificates",
-          "-f",
-          "bestaudio/best",
-          "--extract-audio",
-          "--audio-format",
-          "mp3",
-          "--audio-quality",
-          "128K",
-          "--no-playlist",
-          "--no-warnings",
-          "-o",
-          outTemplate,
-          targetUrl,
-        ],
-        { timeout: 90000 }
-      );
-
-      const files = fs.readdirSync(YT_TEMP_ROOT).filter((f) => f.startsWith(`full_${tag}.`));
-      for (const f of files) {
-        const fullPath = path.join(YT_TEMP_ROOT, f);
-        try {
-          const buf = fs.readFileSync(fullPath);
-          if (Buffer.isBuffer(buf) && buf.byteLength > 32768) {
-            const lower = f.toLowerCase();
-            return {
-              title: videoInfo?.title || cleanQuery,
-              channel: videoInfo?.uploader || videoInfo?.channel || "YouTube",
-              duration: videoInfo?.duration ? formatFullDuration(videoInfo.duration) : "Full Track",
-              imageUrl: videoInfo?.thumbnail || null,
-              audioBuffer: buf,
-              audioMimetype: lower.endsWith(".mp3") ? "audio/mpeg" : "audio/mp4",
-              fullTrack: true,
-            };
-          }
-        } finally {
-          fs.rmSync(fullPath, { force: true });
-        }
-      }
-    } catch {
-      const leftovers = fs.readdirSync(YT_TEMP_ROOT).filter((f) => f.startsWith(`full_${tag}.`));
-      for (const f of leftovers) {
-        fs.rmSync(path.join(YT_TEMP_ROOT, f), { force: true });
-      }
-    }
-  }
-
-  return null;
-}
-
-async function fetchFallbackAudioFromMusicApi(query) {
-  const cleanQuery = String(query || "").trim();
-  if (!cleanQuery) return null;
-  try {
-    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(cleanQuery)}&media=music&entity=song&limit=1`;
-    const resp = await withTimeout(fetch(url), 10000, "Music search timeout");
-    if (!resp.ok) return null;
-    const data = await resp.json();
-    const item = Array.isArray(data?.results) ? data.results[0] : null;
-    if (!item?.previewUrl) return null;
-
-    const audResp = await withTimeout(fetch(item.previewUrl), 15000, "Audio download timeout");
-    if (!audResp.ok) return null;
-    const buf = Buffer.from(await audResp.arrayBuffer());
-    if (!Buffer.isBuffer(buf) || buf.byteLength < 8192) return null;
-
-    return {
-      title: item.trackName || cleanQuery,
-      channel: item.artistName || "Music Track",
-      duration: item.trackTimeMillis ? formatFullDuration(Math.floor(item.trackTimeMillis / 1000)) : "Track",
-      imageUrl: item.artworkUrl100 ? String(item.artworkUrl100).replace("100x100bb", "600x600bb") : null,
-      audioBuffer: buf,
-      audioMimetype: "audio/mp4",
-      fullTrack: false,
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function fetchFullSongTrack(query) {
-  const cleanQuery = String(query || "").trim();
-  if (!cleanQuery) {
-    return {
-      title: "",
-      channel: "",
-      duration: "N/A",
-      imageUrl: null,
-      audioBuffer: null,
-      audioMimetype: "audio/mpeg",
-      text: "❌ گانے کا نام لکھیں، مثلاً: `.play saraiki song`",
-    };
-  }
-
-  const fullTrack = await fetchFullSongFromYtDlp(cleanQuery);
-
-  if (fullTrack?.audioBuffer) {
-    return {
-      ...fullTrack,
-      text: [
-        "🎧 *FULL AUDIO SONG*",
-        "",
-        `📌 *Title*    : ${fullTrack.title}`,
-        `⏱️ *Duration* : ${fullTrack.duration}`,
-        `📺 *Channel*  : ${fullTrack.channel}`,
-        `📥 *Status*   : Full Audio Sent ✓`,
-      ].join("\n"),
-    };
-  }
-
-  const fallback = await fetchFallbackAudioFromMusicApi(cleanQuery);
-  if (fallback?.audioBuffer) {
-    return {
-      ...fallback,
-      text: [
-        "🎧 *AUDIO SONG*",
-        "",
-        `📌 *Title*    : ${fallback.title}`,
-        `⏱️ *Duration* : ${fallback.duration}`,
-        `📺 *Artist*   : ${fallback.channel}`,
-        `📥 *Status*   : Audio Sent ✓ (YouTube blocked server IP, fallback sent)`,
-      ].join("\n"),
-    };
-  }
-
-  return {
-    title: cleanQuery,
-    channel: "YouTube",
-    duration: "N/A",
-    imageUrl: null,
-    audioBuffer: null,
-    audioMimetype: "audio/mpeg",
-    text: [
-      "🎧 *AUDIO SONG*",
-      "",
-      `📌 *Title*  : ${cleanQuery}`,
-      `📥 *Status* : پورا سونگ ڈاؤنلوڈ نہیں ہو سکا (سرور IP پر YouTube رسائی محدود ہے)`,
-    ].join("\n"),
-  };
 }
 
 async function sendLocalAudioFile(sock, chatId, fileName, msg, ptt = false) {
@@ -918,7 +634,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           if (parsedDirect.command === "play" || parsedDirect.command === "song") {
-            const out = await fetchFullSongTrack(parsedDirect.rawArgs);
+            const out = await getSongTrack(parsedDirect.rawArgs);
             await sock.sendMessage(chatId, { text: out.text }, { quoted: msg });
             if (out.audioBuffer && Buffer.isBuffer(out.audioBuffer) && out.audioBuffer.byteLength > 8192) {
               await sock.sendMessage(
@@ -980,7 +696,7 @@ async function attachSocketEvents(sock, cleanNumber) {
         }
 
         if (result.type === "search_query" && ["play", "song", "music", "ytsearch"].includes(result.provider)) {
-          const out = await fetchFullSongTrack(result.query);
+          const out = await getSongTrack(result.query);
           await sock.sendMessage(chatId, { text: out.text }, { quoted: msg });
           if (out.audioBuffer && Buffer.isBuffer(out.audioBuffer) && out.audioBuffer.byteLength > 8192) {
             await sock.sendMessage(
