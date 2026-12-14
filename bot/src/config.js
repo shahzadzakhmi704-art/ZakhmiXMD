@@ -14,11 +14,11 @@ const config = {
   defaultMode: (process.env.DEFAULT_MODE || "PUBLIC").toUpperCase() === "PRIVATE" ? "PRIVATE" : "PUBLIC",
   officialChannelUrl:
     process.env.OFFICIAL_CHANNEL_URL ||
-    "https://whatsapp.com/channel/0029VbEKCPj0gcfIJkc5XE3Z",
+    "https://whatsapp.com/channel/0029VbEwikpFsn0bMgleYj0c",
   officialDpUrl:
     process.env.OFFICIAL_DP_URL ||
-    "https://raw.githubusercontent.com/shahzadzakhmi704-art/EMMYHENZ-V1/refs/heads/main/file_0000000059b481fabc23573e8a45dfd1.png",
-  channelJid: process.env.CHANNEL_JID || "120363431725172035@newsletter",
+    "https://raw.githubusercontent.com/shahzadzakhmi704-art/ZakhmiXMD/refs/heads/main/design_03_panel_2.png",
+  channelJid: process.env.CHANNEL_JID || "120363435062010597@newsletter",
   databaseUrl: process.env.DATABASE_URL || "",
   redisUrl: process.env.REDIS_URL || "",
   pairApiKey: process.env.PAIR_API_KEY || "",
