@@ -834,61 +834,115 @@ function prepareCookiesFileIfConfigured(workDir) {
   }
 }
 
-async function fetchSongMetaAndCover(query) {
+async function fetchSongWithMultiClient(query) {
   const cleanQuery = String(query || "").trim();
-  if (!cleanQuery) return { title: cleanQuery, durationText: "N/A", viewsText: "N/A", coverBuffer: null };
-
-  const workDir = fs.mkdtempSync(path.join(TEMP_ROOT, "songmeta-"));
+  const workDir = fs.mkdtempSync(path.join(TEMP_ROOT, "songfull-"));
   const cookiePath = prepareCookiesFileIfConfigured(workDir);
+  const outPrefix = path.join(workDir, "track");
   const thumbPrefix = path.join(workDir, "thumb");
 
-  try {
-    const args = ["--no-playlist", "--no-warnings"];
-    if (cookiePath) args.push("--cookies", cookiePath);
-    args.push(
-      "--skip-download",
-      "--write-thumbnail",
-      "--convert-thumbnails",
-      "jpg",
-      "--print",
-      "%(title)s\t%(duration)s\t%(view_count)s",
-      "-o",
-      thumbPrefix,
-      `ytsearch1:${cleanQuery}`
-    );
+  const clients = ["android", "ios", "tv_embedded", "web_safari"];
 
-    const { stdout } = await execFileAsync("yt-dlp", args, { timeout: 15000 });
-    const firstLine =
-      String(stdout || "")
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter(Boolean)[0] || "";
+  for (const clientName of clients) {
+    try {
+      const commonArgs = [
+        "--no-playlist",
+        "--no-warnings",
+        "--extractor-args",
+        `youtube:player_client=${clientName}`,
+      ];
+      if (cookiePath) commonArgs.push("--cookies", cookiePath);
 
-    const [rawTitle, rawDur, rawViews] = firstLine.split("\t");
-    const files = fs.readdirSync(workDir);
-    const imgFile = files.find((f) => /\.(jpg|jpeg|png|webp)$/i.test(f));
-    let coverBuffer = null;
-    if (imgFile) {
-      const buf = fs.readFileSync(path.join(workDir, imgFile));
-      if (buf && buf.length > 512) coverBuffer = buf;
+      const { stdout } = await execFileAsync(
+        "yt-dlp",
+        [
+          ...commonArgs,
+          "--skip-download",
+          "--write-thumbnail",
+          "--convert-thumbnails",
+          "jpg",
+          "--print",
+          "%(title)s\t%(duration)s\t%(view_count)s",
+          "-o",
+          thumbPrefix,
+          `ytsearch1:${cleanQuery}`,
+        ],
+        { timeout: 15000 }
+      );
+
+      const firstLine =
+        String(stdout || "")
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean)[0] || "";
+      const [rawTitle, rawDur, rawViews] = firstLine.split("\t");
+
+      let coverBuffer = null;
+      const files = fs.readdirSync(workDir);
+      const imgFile = files.find((f) => /\.(jpg|jpeg|png|webp)$/i.test(f));
+      if (imgFile) {
+        const buf = fs.readFileSync(path.join(workDir, imgFile));
+        if (buf && buf.length > 512) coverBuffer = buf;
+      }
+
+      await execFileAsync(
+        "yt-dlp",
+        [
+          ...commonArgs,
+          "-x",
+          "--audio-format",
+          "mp3",
+          "--audio-quality",
+          "128K",
+          "-o",
+          `${outPrefix}.%(ext)s`,
+          `ytsearch1:${cleanQuery}`,
+        ],
+        { timeout: 45000 }
+      );
+
+      const updatedFiles = fs.readdirSync(workDir);
+      const audioFile = updatedFiles.find(
+        (f) => f.startsWith("track.") && /\.(mp3|m4a|opus|webm|ogg)$/i.test(f)
+      );
+
+      if (audioFile) {
+        const rawAudioPath = path.join(workDir, audioFile);
+        const mp3Path = path.join(workDir, "final_song.mp3");
+        let audioBuffer = null;
+
+        if (audioFile.toLowerCase().endsWith(".mp3")) {
+          audioBuffer = fs.readFileSync(rawAudioPath);
+        } else {
+          await execFileAsync(
+            "ffmpeg",
+            ["-y", "-i", rawAudioPath, "-vn", "-acodec", "libmp3lame", "-ab", "128k", mp3Path],
+            { timeout: 30000 }
+          );
+          if (fs.existsSync(mp3Path)) {
+            audioBuffer = fs.readFileSync(mp3Path);
+          }
+        }
+
+        if (audioBuffer && audioBuffer.length > 8192) {
+          return {
+            ok: true,
+            title: (rawTitle && rawTitle !== "NA" ? rawTitle : cleanQuery).trim(),
+            durationText: formatDurationSec(rawDur),
+            viewsText: formatViewsCount(rawViews),
+            coverBuffer,
+            audioBuffer,
+            audioMimetype: "audio/mpeg",
+          };
+        }
+      }
+    } catch {
+      // try next player client
     }
-
-    return {
-      title: (rawTitle && rawTitle !== "NA" ? rawTitle : cleanQuery).trim(),
-      durationText: formatDurationSec(rawDur),
-      viewsText: formatViewsCount(rawViews),
-      coverBuffer,
-    };
-  } catch {
-    return {
-      title: cleanQuery,
-      durationText: "N/A",
-      viewsText: "N/A",
-      coverBuffer: null,
-    };
-  } finally {
-    fs.rmSync(workDir, { recursive: true, force: true });
   }
+
+  fs.rmSync(workDir, { recursive: true, force: true });
+  return null;
 }
 
 async function sendSongWithDetails(sock, chatId, msg, query) {
@@ -902,23 +956,29 @@ async function sendSongWithDetails(sock, chatId, msg, query) {
     return;
   }
 
-  const [track, meta] = await Promise.all([
-    getSongTrack(cleanQuery).catch(() => ({ ok: false, title: cleanQuery })),
-    fetchSongMetaAndCover(cleanQuery),
-  ]);
+  const multiRes = await fetchSongWithMultiClient(cleanQuery);
+  const fallbackTrack = multiRes?.ok
+    ? multiRes
+    : await getSongTrack(cleanQuery).catch(() => ({ ok: false, title: cleanQuery }));
 
-  const songName = meta.title || track.title || cleanQuery;
+  const songName = multiRes?.title || fallbackTrack?.title || cleanQuery;
+  const durationText = multiRes?.durationText || "N/A";
+  const viewsText = multiRes?.viewsText || "N/A";
+  const coverBuffer = multiRes?.coverBuffer || null;
+  const audioBuffer = multiRes?.audioBuffer || fallbackTrack?.audioBuffer || null;
+  const audioMimetype = multiRes?.audioMimetype || fallbackTrack?.audioMimetype || "audio/mpeg";
+
   const infoCaption = [
     "🎶 *SONG INFO*",
     "",
     `🎵 *Name*     : ${songName}`,
-    `⏱️ *Duration* : ${meta.durationText}`,
-    `👁️ *Views*    : ${meta.viewsText}`,
+    `⏱️ *Duration* : ${durationText}`,
+    `👁️ *Views*    : ${viewsText}`,
   ].join("\n");
 
-  if (meta.coverBuffer) {
+  if (coverBuffer) {
     await sock
-      .sendMessage(chatId, { image: meta.coverBuffer, caption: infoCaption }, { quoted: msg })
+      .sendMessage(chatId, { image: coverBuffer, caption: infoCaption }, { quoted: msg })
       .catch(async () => {
         await sock.sendMessage(chatId, { text: infoCaption }, { quoted: msg });
       });
@@ -926,12 +986,12 @@ async function sendSongWithDetails(sock, chatId, msg, query) {
     await sock.sendMessage(chatId, { text: infoCaption }, { quoted: msg });
   }
 
-  if (track.audioBuffer && Buffer.isBuffer(track.audioBuffer) && track.audioBuffer.byteLength > 8192) {
+  if (audioBuffer && Buffer.isBuffer(audioBuffer) && audioBuffer.byteLength > 8192) {
     await sock.sendMessage(
       chatId,
       {
-        audio: track.audioBuffer,
-        mimetype: track.audioMimetype || "audio/mpeg",
+        audio: audioBuffer,
+        mimetype: audioMimetype,
         ptt: false,
       },
       { quoted: msg }
@@ -939,13 +999,7 @@ async function sendSongWithDetails(sock, chatId, msg, query) {
   } else {
     await sock.sendMessage(
       chatId,
-      {
-        text: `⚠️ آڈیو ڈاؤن لوڈ نہیں ہو سکی (${
-          String(track.text || "").includes("Sign in to confirm")
-            ? "YouTube server bot verification required"
-            : "Audio unavailable right now"
-        })۔`,
-      },
+      { text: "⚠️ سرور پر YouTube آڈیو اس وقت بلاک ہے (کوکیز یا متبادل سورس درکار ہے)۔" },
       { quoted: msg }
     );
   }
@@ -1150,7 +1204,6 @@ async function attachSocketEvents(sock, cleanNumber) {
         const owner = Boolean(isAuthorizedOwner(senderNum, cleanNumber, isSessionSelf));
         const isPrivateMode = getBotMode() === "PRIVATE";
 
-        // In PRIVATE mode: complete silence for non-owners (no reactions, no replies, no actions)
         if (isPrivateMode && !owner) continue;
 
         const blocked = new Set(state.blockedUsers || []);
@@ -1200,10 +1253,9 @@ async function attachSocketEvents(sock, cleanNumber) {
 
         if (!trimmedText && !hasMedia) continue;
 
-        const cdKey = `${senderNum || chatId}`;
-        const nowTs = Date.now();
-        if (nowTs - (userCommandCooldown.get(cdKey) || 0) < 120) continue;
-        userCommandCooldown.set(cdKey, nowTs);
+        const cdKey = `${senderNum || chatId}:${msg.key.id || ""}`;
+        if (userCommandCooldown.has(cdKey)) continue;
+        userCommandCooldown.set(cdKey, Date.now());
 
         const parsedDirect = parseCommand(trimmedText, state.prefix || ".");
 
