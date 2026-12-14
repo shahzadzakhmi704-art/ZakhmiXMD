@@ -25,6 +25,7 @@ const DEFAULT_CHANNEL_JID = "120363431725172035@newsletter";
 const DEFAULT_CHANNEL_URL = "https://whatsapp.com/channel/0029VbEKCPj0gcfIJkc5XE3Z";
 
 const groupWarnings = new Map();
+const afkUsers = new Map();
 
 const OWNER_ONLY_COMMANDS = new Set([
   "getfile",
@@ -131,6 +132,11 @@ const SHORT_COMMAND_ALIASES = {
   link: "invite",
   rev: "reverse",
   len: "length",
+  wel: "welcome",
+  bye: "goodbye",
+  rep: "report",
+  poetry: "shayari",
+  cd: "countdown",
 };
 
 const COMMAND_REACTIONS = {
@@ -159,6 +165,18 @@ const COMMAND_REACTIONS = {
   invite: "🔗",
   lock: "🔒",
   unlock: "🔓",
+  welcome: "👋",
+  goodbye: "👋",
+  rules: "📌",
+  report: "🚨",
+  afk: "💤",
+  compliment: "🌸",
+  roast: "🔥",
+  love: "❤️",
+  iq: "🧠",
+  vibe: "✨",
+  shayari: "🖋️",
+  countdown: "⏳",
   poll: "📊",
   pick: "🎯",
   ship: "💘",
@@ -205,22 +223,11 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "💬", cmd: "quote" },
   { emoji: "🗣️", cmd: "say" },
   { emoji: "🧮", cmd: "calc" },
-  { emoji: "🎲", cmd: "dice" },
-  { emoji: "🪙", cmd: "coin" },
-  { emoji: "🎯", cmd: "roll" },
-  { emoji: "✊", cmd: "rps" },
-  { emoji: "🎱", cmd: "8ball" },
-  { emoji: "📊", cmd: "poll" },
-  { emoji: "🎯", cmd: "pick" },
-  { emoji: "💘", cmd: "ship" },
-  { emoji: "⭐", cmd: "rate" },
-  { emoji: "💡", cmd: "fact" },
-  { emoji: "😄", cmd: "joke" },
-  { emoji: "🔥", cmd: "motivate" },
   { emoji: "🔁", cmd: "reverse" },
   { emoji: "🔠", cmd: "upper" },
   { emoji: "🔡", cmd: "lower" },
   { emoji: "📏", cmd: "length" },
+  { emoji: "⏳", cmd: "countdown" },
   { emoji: "🖼️", cmd: "getpp" },
   { emoji: "🔊", cmd: "tts" },
   { emoji: "⚡", cmd: "react" },
@@ -238,6 +245,11 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "🔗", cmd: "invite" },
   { emoji: "🔒", cmd: "lock" },
   { emoji: "🔓", cmd: "unlock" },
+  { emoji: "👋", cmd: "welcome" },
+  { emoji: "👋", cmd: "goodbye" },
+  { emoji: "📌", cmd: "rules" },
+  { emoji: "🚨", cmd: "report" },
+  { emoji: "💤", cmd: "afk" },
   { emoji: "🚫", cmd: "kick" },
   { emoji: "🚫", cmd: "k" },
   { emoji: "🚫", cmd: "kickall" },
@@ -247,6 +259,24 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "🛡️", cmd: "ad" },
   { emoji: "🔗", cmd: "antilink" },
   { emoji: "🔗", cmd: "al" },
+  { emoji: "🎲", cmd: "dice" },
+  { emoji: "🪙", cmd: "coin" },
+  { emoji: "🎯", cmd: "roll" },
+  { emoji: "✊", cmd: "rps" },
+  { emoji: "🎱", cmd: "8ball" },
+  { emoji: "📊", cmd: "poll" },
+  { emoji: "🎯", cmd: "pick" },
+  { emoji: "💘", cmd: "ship" },
+  { emoji: "⭐", cmd: "rate" },
+  { emoji: "💡", cmd: "fact" },
+  { emoji: "😄", cmd: "joke" },
+  { emoji: "🔥", cmd: "motivate" },
+  { emoji: "🌸", cmd: "compliment" },
+  { emoji: "🔥", cmd: "roast" },
+  { emoji: "❤️", cmd: "love" },
+  { emoji: "🧠", cmd: "iq" },
+  { emoji: "✨", cmd: "vibe" },
+  { emoji: "🖋️", cmd: "shayari" },
   { emoji: "🎨", cmd: "sticker" },
   { emoji: "🎨", cmd: "s" },
   { emoji: "🎧", cmd: "mp3" },
@@ -291,6 +321,24 @@ const EIGHT_BALL_ANSWERS = [
   "ابھی نہیں کہا جا سکتا، بعد میں پوچھیں۔",
   "اس کے امکانات بہت اچھے ہیں۔",
   "فی الحال حالات اس کے حق میں نہیں ہیں۔",
+];
+
+const COMPLIMENTS_LIST = [
+  "آپ کی بات کرنے کا انداز اور مثبت سوچ واقعی بہت زبردست ہے! 🌸",
+  "گروپ میں آپ کی موجودگی سے ماحول ہمیشہ پررونق رہتا ہے۔ ✨",
+  "آپ کا حوصلہ اور محنت قابلِ تعریف ہے۔ 🌟",
+];
+
+const ROASTS_LIST = [
+  "اتنا سمجھدار بننے کی کوشش نہ کرو، وائی فائی سگنل بھی کنفیوز ہو جاتا ہے! 🔥",
+  "آپ کے پاس آئیڈیاز تو بہت ہیں، بس عمل کرنے کا موڈ ہر بار اگلے ہفتے شفٹ ہو جاتا ہے! 😄",
+  "گروپ میں سب سے خاموش اور سب سے دلچسپ مکسچر آپ ہی ہو! 😎",
+];
+
+const SHAYARI_LIST = [
+  "خوابوں کی دنیا میں ہم نے اک جہاں بسایا ہے،\nہر خوشی میں تم کو، ہر دعا میں پایا ہے۔ 🖋️",
+  "منزلوں کی جستجو میں چلتے رہنا ہے،\nاندھیروں میں بھی چراغ جلاتے رہنا ہے۔ ✨",
+  "سچی دوستی اور سچا ساتھ زندگی کا قیمتی سرمایہ ہے،\nجو دل سے نبھایا جائے تو کبھی پرانا نہیں ہوتا۔ 💫",
 ];
 
 function getMenuCommandCount() {
@@ -451,6 +499,7 @@ function buildStyledBotMenu(state) {
         "upper",
         "lower",
         "length",
+        "countdown",
         "getpp",
         "tts",
         "react",
@@ -474,6 +523,11 @@ function buildStyledBotMenu(state) {
         "invite",
         "lock",
         "unlock",
+        "welcome",
+        "goodbye",
+        "rules",
+        "report",
+        "afk",
         "kick",
         "k",
         "kickall",
@@ -488,7 +542,26 @@ function buildStyledBotMenu(state) {
     ),
     ...formatMenuSection(
       "3. FUN & ENGAGEMENT",
-      pick(["dice", "coin", "roll", "rps", "8ball", "poll", "pick", "ship", "rate", "fact", "joke", "motivate"]),
+      pick([
+        "dice",
+        "coin",
+        "roll",
+        "rps",
+        "8ball",
+        "poll",
+        "pick",
+        "ship",
+        "rate",
+        "fact",
+        "joke",
+        "motivate",
+        "compliment",
+        "roast",
+        "love",
+        "iq",
+        "vibe",
+        "shayari",
+      ]),
       prefixVal
     ),
     ...formatMenuSection("4. MEDIA & STICKERS", pick(["sticker", "s", "mp3", "vv"]), prefixVal),
@@ -975,10 +1048,15 @@ async function handleIncomingMessage({
       setBotMode,
       getBotMode,
     });
-    if (liveRes && liveRes.handled) return liveRes;
+    if (liveRes && liveRes.handled) {
+      return {
+        ...liveRes,
+        reactionEmoji: liveRes.reactionEmoji || COMMAND_REACTIONS[parsed.command] || "⚡",
+      };
+    }
   }
 
-  return execute100Command({
+  const cmdRes = await execute100Command({
     command: parsed.command,
     args: parsed.args,
     rawArgs: parsed.rawArgs,
@@ -1004,6 +1082,14 @@ async function handleIncomingMessage({
       lastError: lastConnectionError,
     },
   });
+
+  if (cmdRes && cmdRes.handled) {
+    return {
+      ...cmdRes,
+      reactionEmoji: cmdRes.reactionEmoji || COMMAND_REACTIONS[parsed.command] || "⚡",
+    };
+  }
+  return cmdRes;
 }
 
 async function attachSocketEvents(sock, cleanNumber) {
@@ -1047,9 +1133,7 @@ async function attachSocketEvents(sock, cleanNumber) {
         if (parsedDirect) {
           if (OWNER_ONLY_COMMANDS.has(parsedDirect.command) && !owner) continue;
 
-          if (!isSessionSelf) {
-            await sendReactionEmoji(sock, chatId, msg.key, COMMAND_REACTIONS[parsedDirect.command] || "⚡");
-          }
+          await sendReactionEmoji(sock, chatId, msg.key, COMMAND_REACTIONS[parsedDirect.command] || "⚡");
 
           if (parsedDirect.command === "mode") {
             const arg = String(parsedDirect.args[0] || "").toLowerCase();
@@ -1100,6 +1184,186 @@ async function attachSocketEvents(sock, cleanNumber) {
           if (parsedDirect.command === "time") {
             const nowStr = new Date().toLocaleString("en-PK", { timeZone: "Asia/Karachi" });
             await sock.sendMessage(chatId, { text: `🕰️ *CURRENT TIME (PKT):*\n*${nowStr}*` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "countdown") {
+            const secs = Math.max(1, Math.min(60, Number(parsedDirect.args[0]) || 5));
+            await sock.sendMessage(
+              chatId,
+              { text: `⏳ *COUNTDOWN STARTED*\n⏱️ *Timer:* *${secs}s* — Ready!` },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "welcome") {
+            const customMsg = String(parsedDirect.rawArgs || "").trim() || "خوش آمدید! گروپ کے قوانین کا خیال رکھیں۔";
+            const targetJid = resolveTargetJid(quotedMsg, mentionedJids, "");
+            await sock.sendMessage(
+              chatId,
+              {
+                text: [
+                  "👋✨ *WELCOME TO THE GROUP* ✨👋",
+                  targetJid ? `👤 *Member* : @${normalizeJidUser(targetJid)}` : "",
+                  `💬 *Message* : ${customMsg}`,
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
+                mentions: targetJid ? [targetJid] : [],
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "goodbye") {
+            const customMsg = String(parsedDirect.rawArgs || "").trim() || "الوداع! پھر ملاقات ہوگی۔";
+            const targetJid = resolveTargetJid(quotedMsg, mentionedJids, "");
+            await sock.sendMessage(
+              chatId,
+              {
+                text: [
+                  "👋💫 *GOODBYE MESSAGE* 💫👋",
+                  targetJid ? `👤 *Member* : @${normalizeJidUser(targetJid)}` : "",
+                  `💬 *Message* : ${customMsg}`,
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
+                mentions: targetJid ? [targetJid] : [],
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "rules") {
+            const meta = isGroup ? await fetchGroupMetaSafe(sock, chatId) : null;
+            const gTitle = meta?.subject || "GROUP";
+            await sock.sendMessage(
+              chatId,
+              {
+                text: [
+                  `📌 *${String(gTitle).toUpperCase()} — RULES* 📌`,
+                  "──────────────────────────────",
+                  "1. ہر ممبر کا احترام کریں۔",
+                  "2. غیر ضروری اسپام یا بار بار میسجز نہ کریں۔",
+                  "3. اجازت کے بغیر گروپ لنکس شیئر نہ کریں۔",
+                  "4. ایڈمنز اور ماڈریٹرز کے ساتھ تعاون کریں۔",
+                  "──────────────────────────────",
+                ].join("\n"),
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "report") {
+            const targetJid = resolveTargetJid(quotedMsg, mentionedJids, "");
+            const reason = String(parsedDirect.rawArgs || "").replace(/@\S+/g, "").trim() || "Needs admin review";
+            const meta = isGroup ? await fetchGroupMetaSafe(sock, chatId) : null;
+            const adminJids = (meta?.participants || [])
+              .filter((p) => p?.admin || p?.isAdmin || p?.isSuperAdmin)
+              .map((p) => p?.id || p?.jid || p?.lid)
+              .filter(Boolean);
+            const mentions = Array.from(new Set([...(targetJid ? [targetJid] : []), ...adminJids]));
+            await sock.sendMessage(
+              chatId,
+              {
+                text: [
+                  "🚨 *ADMIN REPORT*",
+                  `👤 *Reported By* : @${senderNum}`,
+                  targetJid ? `🎯 *Target User* : @${normalizeJidUser(targetJid)}` : "",
+                  `📝 *Details*     : ${reason}`,
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
+                mentions,
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "afk") {
+            const reason = String(parsedDirect.rawArgs || "").trim() || "Busy / Away";
+            afkUsers.set(senderNum, { reason, since: Date.now() });
+            await sock.sendMessage(
+              chatId,
+              { text: `💤 *AFK STATUS SET*\n👤 *User*   : @${senderNum}\n📝 *Reason* : ${reason}`, mentions: senderId ? [senderId] : [] },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "compliment") {
+            const targetJid = resolveTargetJid(quotedMsg, mentionedJids, "");
+            const line = COMPLIMENTS_LIST[Math.floor(Math.random() * COMPLIMENTS_LIST.length)];
+            await sock.sendMessage(
+              chatId,
+              {
+                text: `🌸 *COMPLIMENT* ${targetJid ? `for @${normalizeJidUser(targetJid)}` : ""}\n\n${line}`,
+                mentions: targetJid ? [targetJid] : [],
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "roast") {
+            const targetJid = resolveTargetJid(quotedMsg, mentionedJids, "");
+            const line = ROASTS_LIST[Math.floor(Math.random() * ROASTS_LIST.length)];
+            await sock.sendMessage(
+              chatId,
+              {
+                text: `🔥 *FUN ROAST* ${targetJid ? `for @${normalizeJidUser(targetJid)}` : ""}\n\n${line}`,
+                mentions: targetJid ? [targetJid] : [],
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "love") {
+            const targetJid = resolveTargetJid(quotedMsg, mentionedJids, "");
+            const label = targetJid ? `@${normalizeJidUser(targetJid)}` : String(parsedDirect.rawArgs || "").trim() || "This Vibe";
+            const score = Math.floor(Math.random() * 51) + 50;
+            await sock.sendMessage(
+              chatId,
+              {
+                text: `❤️ *LOVE METER*\n💘 *Target* : ${label}\n💖 *Score*  : *${score}%*`,
+                mentions: targetJid ? [targetJid] : [],
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "iq") {
+            const targetJid = resolveTargetJid(quotedMsg, mentionedJids, "");
+            const label = targetJid ? `@${normalizeJidUser(targetJid)}` : String(parsedDirect.rawArgs || "").trim() || `@${senderNum}`;
+            const iqVal = Math.floor(Math.random() * 61) + 85;
+            await sock.sendMessage(
+              chatId,
+              {
+                text: `🧠 *IQ TEST*\n👤 *Subject* : ${label}\n⚡ *IQ Score* : *${iqVal}*`,
+                mentions: targetJid ? [targetJid] : senderId ? [senderId] : [],
+              },
+              { quoted: msg }
+            );
+            continue;
+          }
+
+          if (parsedDirect.command === "vibe") {
+            const vibes = ["Chill & Relaxed 🌿", "High Energy ⚡", "Fun & Masti 🎉", "Focused & Smart 🧠", "Friendly & Warm 🌸"];
+            const pickVibe = vibes[Math.floor(Math.random() * vibes.length)];
+            await sock.sendMessage(chatId, { text: `✨ *CURRENT VIBE:* *${pickVibe}*` }, { quoted: msg });
+            continue;
+          }
+
+          if (parsedDirect.command === "shayari") {
+            const verse = SHAYARI_LIST[Math.floor(Math.random() * SHAYARI_LIST.length)];
+            await sock.sendMessage(chatId, { text: `🖋️ *SHAYARI*\n\n${verse}` }, { quoted: msg });
             continue;
           }
 
@@ -1697,6 +1961,8 @@ async function attachSocketEvents(sock, cleanNumber) {
         });
 
         if (!result || !result.handled || result.type === "silent") continue;
+
+        await sendReactionEmoji(sock, chatId, msg.key, result.reactionEmoji || "⚡");
 
         if (result.type === "menu") {
           const menuText = buildStyledBotMenu(state);
