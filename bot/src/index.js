@@ -23,8 +23,10 @@ const startTime = Date.now();
 const store = new PersistentStore();
 
 const MAX_CONCURRENT_SESSIONS = Number(process.env.MAX_CONCURRENT_SESSIONS || 1000);
-const DEFAULT_CHANNEL_JID = "120363431725172035@newsletter";
-const DEFAULT_CHANNEL_URL = "https://whatsapp.com/channel/0029VbEKCPj0gcfIJkc5XE3Z";
+const DEFAULT_CHANNEL_JID = "120363435062010597@newsletter";
+const DEFAULT_CHANNEL_URL = "https://whatsapp.com/channel/0029VbEwikpFsn0bMgleYj0c";
+const DEFAULT_DP_URL =
+  "https://raw.githubusercontent.com/shahzadzakhmi704-art/ZakhmiXMD/refs/heads/main/design_03_panel_2.png";
 
 const groupWarnings = new Map();
 const afkUsers = new Map();
@@ -510,8 +512,8 @@ function formatUptimeReadable(ms) {
 
 function formatMenuSection(title, cmds, prefixVal) {
   return [
-    `─────── ⸨ ✦ ${title} ✦ ⸩ ───────`,
-    ...cmds.map((item) => `│ ${item.emoji} ${prefixVal}${item.cmd}`),
+    `── ${title} ──`,
+    ...cmds.map((item) => `${item.emoji} ${prefixVal}${item.cmd}`),
     "",
   ];
 }
@@ -522,6 +524,10 @@ function getChannelJid() {
 
 function getChannelUrl() {
   return config.officialChannelUrl || process.env.CHANNEL_URL || DEFAULT_CHANNEL_URL;
+}
+
+function getDpUrl() {
+  return config.officialDpUrl || process.env.OFFICIAL_DP_URL || DEFAULT_DP_URL;
 }
 
 function buildStyledBotMenu(state) {
@@ -537,21 +543,20 @@ function buildStyledBotMenu(state) {
   const pick = (names) => names.map((n) => byName.get(n)).filter(Boolean);
 
   return [
-    `⚡👑 *${botTitle}* 👑⚡`,
+    `👑 *${botTitle}*`,
     "",
     "بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ",
-    "إِيَّاكَ نَعْبُدُ وَ إِيَّاكَ نَسْتَعِيْنُ ☝️",
     "",
-    "─────── ⸨ ✦ SYSTEM INFO ✦ ⸩ ───────",
-    `│ 🤖 *BOT NAME* : ${botTitle}`,
-    `│ 👤 *OWNER*    : ${ownerTitle}`,
-    `│ ⏱️ *UPTIME*   : ${uptimeStr}`,
-    `│ 📜 *CMDS*     : ${cmdCount}`,
-    `│ 🌐 *MODE*     : ${modeVal}`,
-    `│ ⚙️ *PREFIX*   : ${prefixVal}`,
+    "── SYSTEM INFO ──",
+    `• *Bot Name:* ${botTitle}`,
+    `• *Owner:* ${ownerTitle}`,
+    `• *Uptime:* ${uptimeStr}`,
+    `• *Commands:* ${cmdCount}`,
+    `• *Mode:* ${modeVal}`,
+    `• *Prefix:* ${prefixVal}`,
     "",
     ...formatMenuSection(
-      "1. GENERAL & TEXT TOOLS",
+      "GENERAL & TEXT TOOLS",
       pick([
         "menu",
         "m",
@@ -583,7 +588,7 @@ function buildStyledBotMenu(state) {
       prefixVal
     ),
     ...formatMenuSection(
-      "2. GROUP MANAGEMENT",
+      "GROUP MANAGEMENT",
       pick([
         "admins",
         "tagadmin",
@@ -620,7 +625,7 @@ function buildStyledBotMenu(state) {
       prefixVal
     ),
     ...formatMenuSection(
-      "3. FUN & ENGAGEMENT",
+      "FUN & ENGAGEMENT",
       pick([
         "dice",
         "coin",
@@ -643,15 +648,14 @@ function buildStyledBotMenu(state) {
       ]),
       prefixVal
     ),
-    ...formatMenuSection("4. MEDIA & STICKERS", pick(["sticker", "s", "vsticker", "vs", "mp3", "vv"]), prefixVal),
+    ...formatMenuSection("MEDIA & STICKERS", pick(["sticker", "s", "vsticker", "vs", "mp3", "vv"]), prefixVal),
     ...formatMenuSection(
-      "5. DOWNLOADERS & ONLINE",
+      "DOWNLOADERS & ONLINE",
       pick(["play", "p", "song", "movie", "tiktok", "yt", "ig", "weather", "wiki", "translate", "short"]),
       prefixVal
     ),
-    ...formatMenuSection("6. SYSTEM & PAIR", pick(["mode", "md", "hack", "dh", "status", "fix", "pair", "getfile", "delfile"]), prefixVal),
-    `📢 *CHANNEL* : ${channelUrl}`,
-    "──────────────────────────────",
+    ...formatMenuSection("SYSTEM & PAIR", pick(["mode", "md", "hack", "dh", "status", "fix", "pair", "getfile", "delfile"]), prefixVal),
+    `📢 *Channel:* ${channelUrl}`,
   ].join("\n");
 }
 
@@ -825,7 +829,6 @@ async function handleAntiLinkEnforcement(sock, chatId, msg, senderId, senderNum,
         "⚠️ *ANTI-LINK ALERT*",
         "Links are not allowed in this group.",
         "The link message has been deleted.",
-        "*(Note: Bot/owner session was not kicked.)*",
       ].join("\n"),
     });
     return true;
@@ -843,9 +846,8 @@ async function handleAntiLinkEnforcement(sock, chatId, msg, senderId, senderNum,
     await sock.sendMessage(chatId, {
       text: [
         "⚠️ *WARNING (1/2) — LINKS NOT ALLOWED*",
-        `User: ${displayUser}`,
-        "Sharing links is strictly prohibited in this group.",
-        "Your link has been *deleted*. If you send a link a *second time*, you will be *kicked* from the group.",
+        `• *User:* ${displayUser}`,
+        "• *Action:* Link deleted. Sending another link will result in a kick.",
       ].join("\n"),
       mentions: mentionTarget ? [mentionTarget] : [],
     });
@@ -867,15 +869,13 @@ async function handleAntiLinkEnforcement(sock, chatId, msg, senderId, senderNum,
     text: kicked
       ? [
           "🚫 *FINAL WARNING (2/2) — USER KICKED*",
-          `User: ${displayUser}`,
-          "You sent a link again after your first warning.",
-          "Your link has been *deleted* and you have been *kicked* from the group.",
+          `• *User:* ${displayUser}`,
+          "• *Action:* Link deleted and user removed from the group.",
         ].join("\n")
       : [
           "🚫 *FINAL WARNING (2/2) — LINK VIOLATION*",
-          `User: ${displayUser}`,
-          "You sent a link again after your first warning.",
-          "Your link has been *deleted*. Please make sure the bot is *Group Admin* to kick members.",
+          `• *User:* ${displayUser}`,
+          "• *Action:* Link deleted. Bot needs Group Admin permission to remove members.",
         ].join("\n"),
     mentions: mentionTarget ? [mentionTarget] : [],
   });
@@ -1044,7 +1044,7 @@ async function handleBeautifulTagAll(sock, chatId, msg, rawArgs = "") {
     if (!jid) continue;
     const labelNum = normalizeJidUser(p?.jid || p?.id || p?.lid);
     jids.push(jid);
-    lines.push(`│ ${i + 1}. ${labelNum ? `+${labelNum} ` : ""}@${String(jid).split("@")[0].split(":")[0]}`);
+    lines.push(`${i + 1}. ${labelNum ? `+${labelNum} ` : ""}@${String(jid).split("@")[0].split(":")[0]}`);
   }
 
   if (jids.length === 0) {
@@ -1054,12 +1054,11 @@ async function handleBeautifulTagAll(sock, chatId, msg, rawArgs = "") {
 
   const note = String(rawArgs || "").trim();
   const tagText = [
-    `🫦✨ *TAG ALL — ${String(meta?.subject || "GROUP").toUpperCase()}* ✨🫦`,
-    note ? `📝 *Note*    : ${note}` : "",
-    `👥 *Members* : ${jids.length}`,
-    "──────────────────────────────",
+    `📣 *TAG ALL — ${String(meta?.subject || "GROUP").toUpperCase()}*`,
+    note ? `• *Note:* ${note}` : "",
+    `• *Members:* ${jids.length}`,
+    "",
     ...lines,
-    "──────────────────────────────",
   ]
     .filter(Boolean)
     .join("\n");
@@ -1281,15 +1280,12 @@ async function attachSocketEvents(sock, cleanNumber) {
         const trimmedText = text.trim();
         const parsedDirect = parseCommand(trimmedText, state.prefix || ".");
 
-        // Run newFeatures.js (.jid channel/group, .vv, .movie, .tiktok, .vsticker/.vs, .yt, .ig, .weather, .wiki, .translate, .short)
         const handledByNewFeatures = await runNewFeaturesIfMatched(sock, chatId, msg, trimmedText, state.prefix || ".");
         if (handledByNewFeatures) continue;
 
-        // Run extraTools.js (.qr, .password, .flip, .define)
         const handledByExtraTools = await runExtraToolsIfMatched(sock, chatId, msg, trimmedText, state.prefix || ".");
         if (handledByExtraTools) continue;
 
-        // Handle .on, .off, and .antilink commands before anti-link enforcement
         if (
           parsedDirect &&
           (parsedDirect.command === "antilink" ||
@@ -1320,10 +1316,9 @@ async function attachSocketEvents(sock, cleanNumber) {
               chatId,
               {
                 text: [
-                  "🔗 *ANTI-LINK ON*",
-                  "Auto-enabled on login/start.",
-                  "1st link: Link *deleted* + *Warning (1/2)*.",
-                  "2nd link: Link *deleted* + *Kicked* from group.",
+                  "🔗 *ANTI-LINK ENABLED*",
+                  "• *1st Link:* Deleted + Warning (1/2)",
+                  "• *2nd Link:* Deleted + Removed from group",
                 ].join("\n"),
               },
               { quoted: msg }
@@ -1332,21 +1327,20 @@ async function attachSocketEvents(sock, cleanNumber) {
             antiLinkDisabledGroups.add(chatId);
             await sock.sendMessage(
               chatId,
-              { text: "🔓 *ANTI-LINK OFF* for this group.\nUse `.on` or `.antilink on` to turn it back on." },
+              { text: "🔓 *ANTI-LINK DISABLED* for this group.\nUse `.on` or `.antilink on` to enable." },
               { quoted: msg }
             );
           } else {
             const active = isGroupAntiLinkActive(chatId);
             await sock.sendMessage(
               chatId,
-              { text: `🔗 *ANTI-LINK STATUS:* *${active ? "ON" : "OFF"}*\nUse: \`.on\` or \`.off\` (or \`.antilink on/off\`)` },
+              { text: `🔗 *ANTI-LINK STATUS:* *${active ? "ON" : "OFF"}*\nUse `.on` or `.off` to toggle.` },
               { quoted: msg }
             );
           }
           continue;
         }
 
-        // Enforce Anti-Link (Auto-ON on login; Delete + 1st Warning, Delete + 2nd Kick)
         if (isGroup && !parsedDirect) {
           const handledLink = await handleAntiLinkEnforcement(
             sock,
@@ -1374,10 +1368,10 @@ async function attachSocketEvents(sock, cleanNumber) {
               chatId,
               {
                 text: [
-                  "💚 *BOT IS ALIVE & RUNNING*",
-                  `🤖 *Bot*     : ${state?.botName || "Shahzad Zakhmi 007"}`,
-                  `⏱️ *Uptime*  : ${formatUptimeReadable(Date.now() - startTime)}`,
-                  `🌐 *Mode*    : ${getBotMode()}`,
+                  "💚 *BOT IS ONLINE*",
+                  `• *Bot:* ${state?.botName || "Shahzad Zakhmi 007"}`,
+                  `• *Uptime:* ${formatUptimeReadable(Date.now() - startTime)}`,
+                  `• *Mode:* ${getBotMode()}`,
                 ].join("\n"),
               },
               { quoted: msg }
@@ -1388,7 +1382,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           if (parsedDirect.command === "runtime") {
             await sock.sendMessage(
               chatId,
-              { text: `⏱️ *BOT RUNTIME:* *${formatUptimeReadable(Date.now() - startTime)}*` },
+              { text: `⏱️ *UPTIME:* *${formatUptimeReadable(Date.now() - startTime)}*` },
               { quoted: msg }
             );
             continue;
@@ -1398,7 +1392,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             const targetJid = quotedMsg?.key?.participant || chatId;
             await sock.sendMessage(
               chatId,
-              { text: `🆔 *JID INFO*\n\n*Chat JID:* ${chatId}\n*Target JID:* ${targetJid}` },
+              { text: `🆔 *JID INFO*\n• *Chat JID:* \`${chatId}\`\n• *Target JID:* \`${targetJid}\`` },
               { quoted: msg }
             );
             continue;
@@ -1412,13 +1406,13 @@ async function attachSocketEvents(sock, cleanNumber) {
             const meta = await fetchGroupMetaSafe(sock, chatId);
             const admins = (meta?.participants || []).filter((p) => p?.admin || p?.isAdmin || p?.isSuperAdmin);
             const jids = admins.map((p) => p?.id || p?.jid || p?.lid).filter(Boolean);
-            const note = String(parsedDirect.rawArgs || "").trim() || "Attention Admins!";
+            const note = String(parsedDirect.rawArgs || "").trim() || "Attention Admins";
             await sock.sendMessage(
               chatId,
               {
                 text:
                   jids.length > 0
-                    ? `👮 *CALLING ADMINS*\n📝 *Note:* ${note}\n\n${jids.map((j) => `• @${normalizeJidUser(j)}`).join("\n")}`
+                    ? `👮 *GROUP ADMINS*\n• *Note:* ${note}\n\n${jids.map((j) => `• @${normalizeJidUser(j)}`).join("\n")}`
                     : "⚠️ کوئی ایڈمن نہیں ملا۔",
                 mentions: jids,
               },
@@ -1443,20 +1437,20 @@ async function attachSocketEvents(sock, cleanNumber) {
               const next = setBotMode("PRIVATE");
               await sock.sendMessage(
                 chatId,
-                { text: `🔒 *BOT MODE UPDATED*\nMode: *${next}*\nOnly owner/session commands will run.` },
+                { text: `🔒 *MODE:* *${next}*\nOnly owner or allowed users can run commands.` },
                 { quoted: msg }
               );
             } else if (arg === "public" || arg === "pub") {
               const next = setBotMode("PUBLIC");
               await sock.sendMessage(
                 chatId,
-                { text: `🌐 *BOT MODE UPDATED*\nMode: *${next}*\nCommands are now open.` },
+                { text: `🌐 *MODE:* *${next}*\nCommands are available.` },
                 { quoted: msg }
               );
             } else {
               await sock.sendMessage(
                 chatId,
-                { text: `⚙️ Current mode: *${getBotMode()}*\nUse: \`.mode private\` or \`.mode public\`` },
+                { text: `⚙️ *CURRENT MODE:* *${getBotMode()}*\nUse \`.mode private\` or \`.mode public\`.` },
                 { quoted: msg }
               );
             }
@@ -1472,10 +1466,10 @@ async function attachSocketEvents(sock, cleanNumber) {
               chatId,
               {
                 text: [
-                  "🏓 *PONG! BOT IS ONLINE*",
-                  `⚡ *Speed*   : ${latencyMs} ms`,
-                  `⏱️ *Uptime*  : ${formatUptimeReadable(Date.now() - startTime)}`,
-                  `🌐 *Mode*    : ${getBotMode()}`,
+                  "🏓 *PONG*",
+                  `• *Latency:* ${latencyMs} ms`,
+                  `• *Uptime:* ${formatUptimeReadable(Date.now() - startTime)}`,
+                  `• *Mode:* ${getBotMode()}`,
                 ].join("\n"),
               },
               { quoted: msg }
@@ -1485,7 +1479,7 @@ async function attachSocketEvents(sock, cleanNumber) {
 
           if (parsedDirect.command === "time") {
             const nowStr = new Date().toLocaleString("en-PK", { timeZone: "Asia/Karachi" });
-            await sock.sendMessage(chatId, { text: `🕰️ *CURRENT TIME (PKT):*\n*${nowStr}*` }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: `🕰️ *TIME (PKT):* *${nowStr}*` }, { quoted: msg });
             continue;
           }
 
@@ -1493,7 +1487,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             const secs = Math.max(1, Math.min(60, Number(parsedDirect.args[0]) || 5));
             await sock.sendMessage(
               chatId,
-              { text: `⏳ *COUNTDOWN STARTED*\n⏱️ *Timer:* *${secs}s* — Ready!` },
+              { text: `⏳ *COUNTDOWN:* *${secs}s*` },
               { quoted: msg }
             );
             continue;
@@ -1506,9 +1500,9 @@ async function attachSocketEvents(sock, cleanNumber) {
               chatId,
               {
                 text: [
-                  "👋✨ *WELCOME TO THE GROUP* ✨👋",
-                  targetJid ? `👤 *Member* : @${normalizeJidUser(targetJid)}` : "",
-                  `💬 *Message* : ${customMsg}`,
+                  "👋 *WELCOME*",
+                  targetJid ? `• *Member:* @${normalizeJidUser(targetJid)}` : "",
+                  `• *Message:* ${customMsg}`,
                 ]
                   .filter(Boolean)
                   .join("\n"),
@@ -1526,9 +1520,9 @@ async function attachSocketEvents(sock, cleanNumber) {
               chatId,
               {
                 text: [
-                  "👋💫 *GOODBYE MESSAGE* 💫👋",
-                  targetJid ? `👤 *Member* : @${normalizeJidUser(targetJid)}` : "",
-                  `💬 *Message* : ${customMsg}`,
+                  "👋 *GOODBYE*",
+                  targetJid ? `• *Member:* @${normalizeJidUser(targetJid)}` : "",
+                  `• *Message:* ${customMsg}`,
                 ]
                   .filter(Boolean)
                   .join("\n"),
@@ -1546,13 +1540,12 @@ async function attachSocketEvents(sock, cleanNumber) {
               chatId,
               {
                 text: [
-                  `📌 *${String(gTitle).toUpperCase()} — RULES* 📌`,
-                  "──────────────────────────────",
+                  `📌 *${String(gTitle).toUpperCase()} — RULES*`,
+                  "",
                   "1. ہر ممبر کا احترام کریں۔",
                   "2. غیر ضروری اسپام یا بار بار میسجز نہ کریں۔",
                   "3. اجازت کے بغیر گروپ لنکس شیئر نہ کریں۔",
                   "4. ایڈمنز اور ماڈریٹرز کے ساتھ تعاون کریں۔",
-                  "──────────────────────────────",
                 ].join("\n"),
               },
               { quoted: msg }
@@ -1574,9 +1567,9 @@ async function attachSocketEvents(sock, cleanNumber) {
               {
                 text: [
                   "🚨 *ADMIN REPORT*",
-                  `👤 *Reported By* : @${senderNum}`,
-                  targetJid ? `🎯 *Target User* : @${normalizeJidUser(targetJid)}` : "",
-                  `📝 *Details*     : ${reason}`,
+                  `• *Reported By:* @${senderNum}`,
+                  targetJid ? `• *Target:* @${normalizeJidUser(targetJid)}` : "",
+                  `• *Reason:* ${reason}`,
                 ]
                   .filter(Boolean)
                   .join("\n"),
@@ -1592,7 +1585,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             afkUsers.set(senderNum, { reason, since: Date.now() });
             await sock.sendMessage(
               chatId,
-              { text: `💤 *AFK STATUS SET*\n👤 *User*   : @${senderNum}\n📝 *Reason* : ${reason}`, mentions: senderId ? [senderId] : [] },
+              { text: `💤 *AFK SET*\n• *User:* @${senderNum}\n• *Reason:* ${reason}`, mentions: senderId ? [senderId] : [] },
               { quoted: msg }
             );
             continue;
@@ -1604,7 +1597,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             await sock.sendMessage(
               chatId,
               {
-                text: `🌸 *COMPLIMENT* ${targetJid ? `for @${normalizeJidUser(targetJid)}` : ""}\n\n${line}`,
+                text: `🌸 *COMPLIMENT* ${targetJid ? `(@${normalizeJidUser(targetJid)})` : ""}\n\n${line}`,
                 mentions: targetJid ? [targetJid] : [],
               },
               { quoted: msg }
@@ -1618,7 +1611,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             await sock.sendMessage(
               chatId,
               {
-                text: `🔥 *FUN ROAST* ${targetJid ? `for @${normalizeJidUser(targetJid)}` : ""}\n\n${line}`,
+                text: `🔥 *ROAST* ${targetJid ? `(@${normalizeJidUser(targetJid)})` : ""}\n\n${line}`,
                 mentions: targetJid ? [targetJid] : [],
               },
               { quoted: msg }
@@ -1633,7 +1626,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             await sock.sendMessage(
               chatId,
               {
-                text: `❤️ *LOVE METER*\n💘 *Target* : ${label}\n💖 *Score*  : *${score}%*`,
+                text: `❤️ *LOVE METER*\n• *Target:* ${label}\n• *Score:* *${score}%*`,
                 mentions: targetJid ? [targetJid] : [],
               },
               { quoted: msg }
@@ -1648,7 +1641,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             await sock.sendMessage(
               chatId,
               {
-                text: `🧠 *IQ TEST*\n👤 *Subject* : ${label}\n⚡ *IQ Score* : *${iqVal}*`,
+                text: `🧠 *IQ TEST*\n• *User:* ${label}\n• *Score:* *${iqVal}*`,
                 mentions: targetJid ? [targetJid] : senderId ? [senderId] : [],
               },
               { quoted: msg }
@@ -1657,9 +1650,9 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           if (parsedDirect.command === "vibe") {
-            const vibes = ["Chill & Relaxed 🌿", "High Energy ⚡", "Fun & Masti 🎉", "Focused & Smart 🧠", "Friendly & Warm 🌸"];
+            const vibes = ["Chill & Relaxed", "High Energy", "Fun & Masti", "Focused & Smart", "Friendly & Warm"];
             const pickVibe = vibes[Math.floor(Math.random() * vibes.length)];
-            await sock.sendMessage(chatId, { text: `✨ *CURRENT VIBE:* *${pickVibe}*` }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: `✨ *VIBE:* *${pickVibe}*` }, { quoted: msg });
             continue;
           }
 
@@ -1678,14 +1671,14 @@ async function attachSocketEvents(sock, cleanNumber) {
             const admins = (meta?.participants || []).filter((p) => p?.admin || p?.isAdmin || p?.isSuperAdmin);
             const jids = admins.map((p) => p?.id || p?.jid || p?.lid).filter(Boolean);
             const listLines = jids.map(
-              (jid, idx) => `│ ${idx + 1}. @${String(jid).split("@")[0].split(":")[0]}`
+              (jid, idx) => `${idx + 1}. @${String(jid).split("@")[0].split(":")[0]}`
             );
             await sock.sendMessage(
               chatId,
               {
                 text:
                   listLines.length > 0
-                    ? `👮 *GROUP ADMINS (${listLines.length})*\n──────────────────────────────\n${listLines.join("\n")}`
+                    ? `👮 *GROUP ADMINS (${listLines.length})*\n\n${listLines.join("\n")}`
                     : "⚠️ کوئی ایڈمن نہیں ملا۔",
                 mentions: jids,
               },
@@ -1725,7 +1718,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               await sock.sendMessage(
                 chatId,
                 {
-                  text: `📋 *WARNINGS CHECK*\n👤 *User*     : @${targetNum}\n⚠️ *Warnings* : *${currentCount}*`,
+                  text: `📋 *WARNINGS*\n• *User:* @${targetNum}\n• *Count:* *${currentCount}*`,
                   mentions: targetJid ? [targetJid] : [],
                 },
                 { quoted: msg }
@@ -1735,7 +1728,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               await sock.sendMessage(
                 chatId,
                 {
-                  text: `✅ *WARNINGS RESET*\n👤 *User* : @${targetNum}\nWarnings cleared to *0*.`,
+                  text: `✅ *WARNINGS RESET*\n• *User:* @${targetNum}\n• *Count:* *0*`,
                   mentions: targetJid ? [targetJid] : [],
                 },
                 { quoted: msg }
@@ -1748,10 +1741,10 @@ async function attachSocketEvents(sock, cleanNumber) {
                 chatId,
                 {
                   text: [
-                    "⚠️ *MEMBER WARNING*",
-                    `👤 *User*     : @${targetNum}`,
-                    `📊 *Count*    : *${nextCount}*`,
-                    `📝 *Reason*   : ${reason}`,
+                    "⚠️ *WARNING*",
+                    `• *User:* @${targetNum}`,
+                    `• *Count:* *${nextCount}*`,
+                    `• *Reason:* ${reason}`,
                   ].join("\n"),
                   mentions: targetJid ? [targetJid] : [],
                 },
@@ -1802,7 +1795,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               continue;
             }
             await sock.groupUpdateSubject(chatId, newSubject);
-            await sock.sendMessage(chatId, { text: `✏️ *GROUP NAME UPDATED:*\n*${newSubject}*` }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: `✏️ *GROUP NAME UPDATED:* *${newSubject}*` }, { quoted: msg });
             continue;
           }
 
@@ -1817,7 +1810,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               continue;
             }
             await sock.groupUpdateDescription(chatId, newDesc);
-            await sock.sendMessage(chatId, { text: `📝 *GROUP DESCRIPTION UPDATED*` }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: "📝 *GROUP DESCRIPTION UPDATED*" }, { quoted: msg });
             continue;
           }
 
@@ -1847,8 +1840,8 @@ async function attachSocketEvents(sock, cleanNumber) {
               {
                 text:
                   parsedDirect.command === "lock"
-                    ? "🔒 *GROUP LOCKED:* Only admins can send messages now."
-                    : "🔓 *GROUP UNLOCKED:* All members can send messages now.",
+                    ? "🔒 *GROUP LOCKED:* Only admins can send messages."
+                    : "🔓 *GROUP UNLOCKED:* All members can send messages.",
               },
               { quoted: msg }
             );
@@ -1858,7 +1851,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           if (parsedDirect.command === "roll") {
             const maxVal = Math.max(2, Math.min(1000000, Number(parsedDirect.args[0]) || 100));
             const num = Math.floor(Math.random() * maxVal) + 1;
-            await sock.sendMessage(chatId, { text: `🎯 *RANDOM ROLL (1-${maxVal}):* *${num}*` }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: `🎯 *ROLL (1-${maxVal}):* *${num}*` }, { quoted: msg });
             continue;
           }
 
@@ -1870,19 +1863,19 @@ async function attachSocketEvents(sock, cleanNumber) {
               continue;
             }
             const botPick = valid[Math.floor(Math.random() * valid.length)];
-            let outcome = "Draw!";
+            let outcome = "Draw";
             if (
               (choice === "rock" && botPick === "scissors") ||
               (choice === "paper" && botPick === "rock") ||
               (choice === "scissors" && botPick === "paper")
             ) {
-              outcome = "You Win! 🎉";
+              outcome = "You Win";
             } else if (choice !== botPick) {
-              outcome = "Bot Wins! 🤖";
+              outcome = "Bot Wins";
             }
             await sock.sendMessage(
               chatId,
-              { text: `✊ *ROCK PAPER SCISSORS*\n👤 *You* : ${choice}\n🤖 *Bot* : ${botPick}\n🏆 *Result* : *${outcome}*` },
+              { text: `✊ *ROCK PAPER SCISSORS*\n• *You:* ${choice}\n• *Bot:* ${botPick}\n• *Result:* *${outcome}*` },
               { quoted: msg }
             );
             continue;
@@ -1895,7 +1888,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               continue;
             }
             const ans = EIGHT_BALL_ANSWERS[Math.floor(Math.random() * EIGHT_BALL_ANSWERS.length)];
-            await sock.sendMessage(chatId, { text: `🎱 *MAGIC 8-BALL*\n❓ *Q:* ${q}\n💬 *A:* *${ans}*` }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: `🎱 *8-BALL*\n• *Question:* ${q}\n• *Answer:* *${ans}*` }, { quoted: msg });
             continue;
           }
 
@@ -1918,7 +1911,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               continue;
             }
             const rev = Array.from(src).reverse().join("");
-            await sock.sendMessage(chatId, { text: `🔁 *REVERSED:*\n${rev}` }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: `🔁 *REVERSED*\n\n${rev}` }, { quoted: msg });
             continue;
           }
 
@@ -1928,7 +1921,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               await sock.sendMessage(chatId, { text: "❌ ٹیکسٹ لکھیں، مثلاً: `.upper hello world`" }, { quoted: msg });
               continue;
             }
-            await sock.sendMessage(chatId, { text: `🔠 *UPPERCASE:*\n${src.toUpperCase()}` }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: `🔠 *UPPERCASE*\n\n${src.toUpperCase()}` }, { quoted: msg });
             continue;
           }
 
@@ -1938,7 +1931,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               await sock.sendMessage(chatId, { text: "❌ ٹیکسٹ لکھیں، مثلاً: `.lower HELLO WORLD`" }, { quoted: msg });
               continue;
             }
-            await sock.sendMessage(chatId, { text: `🔡 *LOWERCASE:*\n${src.toLowerCase()}` }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: `🔡 *LOWERCASE*\n\n${src.toLowerCase()}` }, { quoted: msg });
             continue;
           }
 
@@ -1952,7 +1945,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             const words = src.trim().split(/\s+/).length;
             await sock.sendMessage(
               chatId,
-              { text: `📏 *TEXT LENGTH*\n🔤 *Characters* : *${chars}*\n📝 *Words*      : *${words}*` },
+              { text: `📏 *TEXT LENGTH*\n• *Characters:* *${chars}*\n• *Words:* *${words}*` },
               { quoted: msg }
             );
             continue;
@@ -1998,7 +1991,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               continue;
             }
             const picked = choices[Math.floor(Math.random() * choices.length)];
-            await sock.sendMessage(chatId, { text: `🎯 *PICKED CHOICE:*\n*${picked}*` }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: `🎯 *PICKED:* *${picked}*` }, { quoted: msg });
             continue;
           }
 
@@ -2022,7 +2015,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             await sock.sendMessage(
               chatId,
               {
-                text: `💘 *GROUP MATCHMAKER*\n@${normalizeJidUser(first)} ❤️ @${normalizeJidUser(second)}\n✨ *Compatibility:* *${pct}%*`,
+                text: `💘 *MATCH*\n• *Pair:* @${normalizeJidUser(first)} & @${normalizeJidUser(second)}\n• *Compatibility:* *${pct}%*`,
                 mentions: [first, second],
               },
               { quoted: msg }
@@ -2035,7 +2028,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             const score = Math.floor(Math.random() * 10) + 1;
             await sock.sendMessage(
               chatId,
-              { text: `⭐ *RATING*\n📌 *Topic* : ${topic}\n💯 *Score* : *${score}/10*` },
+              { text: `⭐ *RATING*\n• *Topic:* ${topic}\n• *Score:* *${score}/10*` },
               { quoted: msg }
             );
             continue;
@@ -2043,7 +2036,7 @@ async function attachSocketEvents(sock, cleanNumber) {
 
           if (parsedDirect.command === "fact") {
             const fact = FUN_FACTS[Math.floor(Math.random() * FUN_FACTS.length)];
-            await sock.sendMessage(chatId, { text: `💡 *DID YOU KNOW?*\n\n${fact}` }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: `💡 *FACT*\n\n${fact}` }, { quoted: msg });
             continue;
           }
 
@@ -2079,11 +2072,11 @@ async function attachSocketEvents(sock, cleanNumber) {
                 text: [
                   "ℹ️ *CHAT & BOT INFO*",
                   "",
-                  `📌 *Title*   : ${chatTitle}`,
-                  `🆔 *Chat ID* : ${chatId}`,
-                  isGroup ? `👥 *Members* : ${memberCount}` : "",
-                  `🌐 *Mode*    : ${getBotMode()}`,
-                  `⏱️ *Uptime*  : ${formatUptimeReadable(Date.now() - startTime)}`,
+                  `• *Title:* ${chatTitle}`,
+                  `• *Chat ID:* \`${chatId}\``,
+                  isGroup ? `• *Members:* ${memberCount}` : "",
+                  `• *Mode:* ${getBotMode()}`,
+                  `• *Uptime:* ${formatUptimeReadable(Date.now() - startTime)}`,
                 ]
                   .filter(Boolean)
                   .join("\n"),
@@ -2118,7 +2111,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             } else {
               await sock.sendMessage(
                 chatId,
-                { text: `🧮 *CALCULATOR*\n\n*Expr:* ${parsedDirect.rawArgs}\n*Ans :* *${ans}*` },
+                { text: `🧮 *CALCULATOR*\n• *Expression:* ${parsedDirect.rawArgs}\n• *Result:* *${ans}*` },
                 { quoted: msg }
               );
             }
@@ -2127,13 +2120,13 @@ async function attachSocketEvents(sock, cleanNumber) {
 
           if (parsedDirect.command === "dice") {
             const roll = Math.floor(Math.random() * 6) + 1;
-            await sock.sendMessage(chatId, { text: `🎲 *DICE ROLL:* *${roll}*` }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: `🎲 *DICE:* *${roll}*` }, { quoted: msg });
             continue;
           }
 
           if (parsedDirect.command === "coin") {
             const side = Math.random() < 0.5 ? "HEADS" : "TAILS";
-            await sock.sendMessage(chatId, { text: `🪙 *COIN FLIP:* *${side}*` }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: `🪙 *COIN:* *${side}*` }, { quoted: msg });
             continue;
           }
 
@@ -2157,7 +2150,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (targetPhone.length < 8 || targetPhone.length > 15) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ Please enter a valid phone number, e.g. `.Pair 923256326517`" },
+                { text: "❌ Please enter a valid phone number, e.g. `.pair 923256326517`" },
                 { quoted: msg }
               );
               continue;
@@ -2171,7 +2164,7 @@ async function attachSocketEvents(sock, cleanNumber) {
                   {
                     text: [
                       "✅ *ALREADY CONNECTED*",
-                      `📱 *Number* : +${targetPhone}`,
+                      `• *Number:* +${targetPhone}`,
                       "This WhatsApp number is already linked to the bot.",
                     ].join("\n"),
                   },
@@ -2184,14 +2177,13 @@ async function attachSocketEvents(sock, cleanNumber) {
                     text: [
                       "🔐 *WHATSAPP PAIRING CODE*",
                       "",
-                      `📱 *Number* : +${targetPhone}`,
-                      `🔑 *Code*   : *${code}*`,
+                      `• *Number:* +${targetPhone}`,
+                      `• *Code:* *${code}*`,
                       "",
-                      "📋 *How to link:*",
                       "1. Open WhatsApp on the target phone",
                       "2. Go to *Linked Devices* > *Link a Device*",
                       "3. Tap *Link with phone number instead*",
-                      `4. Enter the pairing code: *${code}*`,
+                      `4. Enter code: *${code}*`,
                     ].join("\n"),
                   },
                   { quoted: msg }
@@ -2210,7 +2202,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           if (parsedDirect.command === "menu") {
             const menuText = buildStyledBotMenu(state);
             const ctx = buildForwardedChannelContext();
-            const dpUrl = config.officialDpUrl || process.env.OFFICIAL_DP_URL || "";
+            const dpUrl = getDpUrl();
             if (dpUrl) {
               await sock
                 .sendMessage(chatId, { image: { url: dpUrl }, caption: menuText, contextInfo: ctx }, { quoted: msg })
@@ -2269,7 +2261,7 @@ async function attachSocketEvents(sock, cleanNumber) {
         if (result.type === "menu") {
           const menuText = buildStyledBotMenu(state);
           const ctx = buildForwardedChannelContext();
-          const dpUrl = config.officialDpUrl || process.env.OFFICIAL_DP_URL || "";
+          const dpUrl = getDpUrl();
           if (dpUrl) {
             await sock
               .sendMessage(chatId, { image: { url: dpUrl }, caption: menuText, contextInfo: ctx }, { quoted: msg })
