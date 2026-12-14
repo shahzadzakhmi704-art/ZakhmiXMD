@@ -16,6 +16,9 @@ const { buildStickerBuffer } = require("./stickerMaker");
 const startTime = Date.now();
 const store = new PersistentStore();
 
+const DEFAULT_CHANNEL_JID = "120363431725172035@newsletter";
+const DEFAULT_CHANNEL_URL = "https://whatsapp.com/channel/0029VbEKCPj0gcfIJkc5XE3Z";
+
 const OWNER_ONLY_COMMANDS = new Set([
   "getfile",
   "delfile",
@@ -36,13 +39,155 @@ const OWNER_ONLY_COMMANDS = new Set([
   "users",
 ]);
 
-const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
-fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
+function getBotMode() {
+  const rawMode = String(store.getState()?.mode || "PUBLIC").toUpperCase();
+  return rawMode === "PRIVATE" ? "PRIVATE" : "PUBLIC";
+}
 
-const socketsByPhone = new Map();
+function setBotMode(nextMode) {
+  const normalized = String(nextMode || "").toUpperCase() === "PRIVATE" ? "PRIVATE" : "PUBLIC";
+  return store.setMode(normalized);
+}
+
+const activeSockets = new Map();
+const connectedNumbers = new Set();
 const sessionStatusByPhone = new Map();
 const sessionLocksByPhone = new Map();
+const pairRateLimit = new Map();
+const userCommandCooldown = new Map();
+
 let lastConnectionError = null;
+let meOpusIndex = 0;
+
+const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
+const MEDIA_FOLDER = path.join(process.cwd(), "bot/media");
+
+fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
+
+const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
+const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
+
+const ME_OPUS_FILES = [
+  "AUD-20261213-WA0063.opus",
+  "AUD-20261213-WA0065.opus",
+  "AUD-20261213-WA0067.opus",
+  "AUD-20261213-WA0068.opus",
+  "AUD-20261212-WA0093.opus",
+  "AUD-20261212-WA0094.opus",
+  "AUD-20261212-WA0095.opus",
+  "AUD-20261212-WA0096.opus",
+  "AUD-20261212-WA0097.opus",
+  "AUD-20261212-WA0098.opus",
+  "AUD-20261212-WA0099.opus",
+  "AUD-20261212-WA0100.opus",
+  "AUD-20261212-WA0101.opus",
+  "AUD-20261212-WA0102.opus",
+  "AUD-20261212-WA0103.opus",
+  "AUD-20261212-WA0104.opus",
+  "AUD-20261212-WA0105.opus",
+  "AUD-20261212-WA0106.opus",
+  "AUD-20261212-WA0107.opus",
+  "AUD-20261212-WA0108.opus",
+];
+
+const SHORT_COMMAND_ALIASES = {
+  m: "menu",
+  k: "kick",
+  s: "sticker",
+  vv: "vv",
+  me: "me",
+  p: "play",
+  tg: "tagall",
+  ad: "antidelete",
+  al: "antilink",
+  md: "mode",
+  dh: "hack",
+};
+
+const COMMAND_REACTIONS = {
+  menu: "📜",
+  owner: "👑",
+  me: "✨",
+  song: "🎶",
+  play: "🎵",
+  sticker: "🎨",
+  vv: "👁️",
+  antidelete: "🛡️",
+  antilink: "🔗",
+  mode: "⚙️",
+  tagall: "🫦",
+  hack: "👾",
+  kick: "🚫",
+  kickall: "🚫",
+  getpp: "🖼️",
+  tts: "🔊",
+  pair: "🔐",
+  react: "⚡",
+  getfile: "📄",
+  delfile: "🗑️",
+  status: "📊",
+  fix: "🔧",
+};
+
+const MENU_COMMAND_ENTRIES = [
+  { emoji: "📜", cmd: "menu" },
+  { emoji: "📜", cmd: "m" },
+  { emoji: "👑", cmd: "owner" },
+  { emoji: "✨", cmd: "me" },
+  { emoji: "🖼️", cmd: "getpp" },
+  { emoji: "🔊", cmd: "tts" },
+  { emoji: "⚡", cmd: "react" },
+  { emoji: "🚫", cmd: "kick" },
+  { emoji: "🚫", cmd: "k" },
+  { emoji: "🚫", cmd: "kickall" },
+  { emoji: "🫦", cmd: "tagall" },
+  { emoji: "🫦", cmd: "tg" },
+  { emoji: "🛡️", cmd: "antidelete" },
+  { emoji: "🛡️", cmd: "ad" },
+  { emoji: "🔗", cmd: "antilink" },
+  { emoji: "🔗", cmd: "al" },
+  { emoji: "🎨", cmd: "sticker" },
+  { emoji: "🎨", cmd: "s" },
+  { emoji: "👁️", cmd: "vv" },
+  { emoji: "🎵", cmd: "play" },
+  { emoji: "🎵", cmd: "p" },
+  { emoji: "🎶", cmd: "song" },
+  { emoji: "⚙️", cmd: "mode" },
+  { emoji: "⚙️", cmd: "md" },
+  { emoji: "👾", cmd: "hack" },
+  { emoji: "👾", cmd: "dh" },
+  { emoji: "📊", cmd: "status" },
+  { emoji: "🔧", cmd: "fix" },
+  { emoji: "🔐", cmd: "pair" },
+  { emoji: "📄", cmd: "getfile" },
+  { emoji: "🗑️", cmd: "delfile" },
+];
+
+function getMenuCommandCount() {
+  return MENU_COMMAND_ENTRIES.length;
+}
+
+process.on("uncaughtException", (err) => {
+  lastConnectionError = `UncaughtException: ${err?.message || String(err)}`;
+  console.error("[ShahzadXMD] uncaughtException:", lastConnectionError);
+});
+
+process.on("unhandledRejection", (reason) => {
+  lastConnectionError = `UnhandledRejection: ${reason?.message || String(reason)}`;
+  console.error("[ShahzadXMD] unhandledRejection:", lastConnectionError);
+});
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function withTimeout(promise, ms, label = "Operation timed out") {
+  let timerId;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => reject(new Error(label)), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timerId));
+}
 
 function normalizePhone(input) {
   return String(input || "").replace(/[^0-9]/g, "");
@@ -58,7 +203,7 @@ function getConfiguredOwnerNumber() {
   );
 }
 
-function isRealOwner(senderNum) {
+function isAuthorizedOwner(senderNum) {
   const ownerNum = getConfiguredOwnerNumber();
   return Boolean(ownerNum && senderNum && senderNum === ownerNum);
 }
@@ -80,23 +225,12 @@ function setSessionStatus(phone, status, extra = {}) {
     updatedAt: Date.now(),
   };
   sessionStatusByPhone.set(phone, next);
+  if (next.connected) {
+    connectedNumbers.add(phone);
+  } else {
+    connectedNumbers.delete(phone);
+  }
   return next;
-}
-
-function getConnectedSessionCount() {
-  let count = 0;
-  for (const info of sessionStatusByPhone.values()) {
-    if (info.connected) count += 1;
-  }
-  return count;
-}
-
-function getActiveSessionNumbers() {
-  const list = [];
-  for (const [phone, info] of sessionStatusByPhone.entries()) {
-    if (info.connected) list.push(phone);
-  }
-  return list;
 }
 
 function withSessionLock(phone, fn) {
@@ -109,16 +243,106 @@ function withSessionLock(phone, fn) {
   return next;
 }
 
-function withTimeout(promise, ms, label = "Operation timed out") {
-  let timerId;
-  const timeoutPromise = new Promise((_, reject) => {
-    timerId = setTimeout(() => reject(new Error(label)), ms);
-  });
-  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timerId));
+function getConnectedSessionCount() {
+  return connectedNumbers.size;
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function getActiveSessionNumbers() {
+  return Array.from(connectedNumbers);
+}
+
+function formatUptimeReadable(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return `${h}h ${m}m ${s}s`;
+}
+
+function formatMenuSection(title, cmds, prefixVal) {
+  return [
+    `─────── ⸨ ✦ ${title} ✦ ⸩ ───────`,
+    ...cmds.map((item) => `│ ${item.emoji} ${prefixVal}${item.cmd}`),
+    "",
+  ];
+}
+
+function getChannelJid() {
+  return config.channelJid || process.env.CHANNEL_JID || DEFAULT_CHANNEL_JID;
+}
+
+function getChannelUrl() {
+  return config.officialChannelUrl || process.env.CHANNEL_URL || DEFAULT_CHANNEL_URL;
+}
+
+function buildStyledBotMenu(state) {
+  const botTitle = (state?.botName || config.botName || "Shahzad Zakhmi 007").toUpperCase();
+  const ownerTitle = (state?.ownerName || config.ownerName || "Shahzad MD").toUpperCase();
+  const modeVal = getBotMode().toLowerCase();
+  const prefixVal = state?.prefix || ".";
+  const cmdCount = getMenuCommandCount();
+  const uptimeStr = formatUptimeReadable(Date.now() - startTime);
+  const channelUrl = getChannelUrl();
+
+  const byName = new Map(MENU_COMMAND_ENTRIES.map((x) => [x.cmd, x]));
+  const pick = (names) => names.map((n) => byName.get(n)).filter(Boolean);
+
+  return [
+    `⚡👑 *${botTitle}* 👑⚡`,
+    "",
+    "بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ",
+    "إِيَّاكَ نَعْبُدُ وَ إِيَّاكَ نَسْتَعِيْنُ ☝️",
+    "",
+    "─────── ⸨ ✦ SYSTEM INFO ✦ ⸩ ───────",
+    `│ 🤖 *BOT NAME* : ${botTitle}`,
+    `│ 👤 *OWNER*    : ${ownerTitle}`,
+    `│ ⏱️ *UPTIME*   : ${uptimeStr}`,
+    `│ 📜 *CMDS*     : ${cmdCount}`,
+    `│ 🌐 *MODE*     : ${modeVal}`,
+    `│ ⚙️ *PREFIX*   : ${prefixVal}`,
+    "",
+    ...formatMenuSection("1. GENERAL & MENU", pick(["menu", "m", "owner", "me", "getpp", "tts", "react"]), prefixVal),
+    ...formatMenuSection("2. GROUP MODERATION", pick(["kick", "k", "kickall", "tagall", "tg", "antidelete", "ad", "antilink", "al"]), prefixVal),
+    ...formatMenuSection("3. MEDIA & STICKERS", pick(["sticker", "s", "vv"]), prefixVal),
+    ...formatMenuSection("4. MUSIC & SEARCH", pick(["play", "p", "song"]), prefixVal),
+    ...formatMenuSection("5. SYSTEM & PAIR", pick(["mode", "md", "hack", "dh", "status", "fix", "pair", "getfile", "delfile"]), prefixVal),
+    `📢 *CHANNEL* : ${channelUrl}`,
+    "──────────────────────────────",
+  ].join("\n");
+}
+
+function resolveMediaFilePath(fileName) {
+  const candidates = [
+    path.join(MEDIA_FOLDER, fileName),
+    path.join(__dirname, "bot/media", fileName),
+    path.join(__dirname, "media", fileName),
+    path.join(process.cwd(), "media", fileName),
+    path.join(process.cwd(), fileName),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return candidates[0];
+}
+
+function getNextMeOpusFileName() {
+  const existing = ME_OPUS_FILES.filter((name) => fs.existsSync(resolveMediaFilePath(name)));
+  const pool = existing.length > 0 ? existing : ME_OPUS_FILES;
+  const picked = pool[meOpusIndex % pool.length];
+  meOpusIndex += 1;
+  return picked;
+}
+
+function buildForwardedChannelContext() {
+  return {
+    forwardingScore: 999,
+    isForwarded: true,
+    forwardedNewsletterMessageInfo: {
+      newsletterJid: getChannelJid(),
+      newsletterName: config.botName || "Shahzad Zakhmi 007",
+      serverMessageId: 101,
+    },
+  };
 }
 
 function parseCommand(rawText, prefix = store.getState().prefix || ".") {
@@ -128,124 +352,449 @@ function parseCommand(rawText, prefix = store.getState().prefix || ".") {
   const body = trimmed.slice(prefix.length).trim();
   if (!body) return null;
   const parts = body.split(/\s+/);
-  const command = parts[0].toLowerCase();
+  const rawCmd = parts[0].toLowerCase();
+  const command = SHORT_COMMAND_ALIASES[rawCmd] || rawCmd;
   const args = parts.slice(1);
   const rawArgs = body.slice(parts[0].length).trim();
-  return { command, args, rawArgs, raw: trimmed };
+  return { command, rawCmd, args, rawArgs, raw: trimmed };
 }
 
-async function attachSocketEvents(sock, phone) {
+function unwrapViewOnceMessage(messageObj) {
+  if (!messageObj || typeof messageObj !== "object") return messageObj;
+  if (messageObj.viewOnceMessageV2?.message) return unwrapViewOnceMessage(messageObj.viewOnceMessageV2.message);
+  if (messageObj.viewOnceMessageV2Extension?.message) return unwrapViewOnceMessage(messageObj.viewOnceMessageV2Extension.message);
+  if (messageObj.viewOnceMessage?.message) return unwrapViewOnceMessage(messageObj.viewOnceMessage.message);
+  return messageObj;
+}
+
+function extractTextAndMedia(msg) {
+  const rawM = msg?.message;
+  if (!rawM) return { text: "", hasMedia: false, mediaType: null, quotedMsg: null, mentionedJids: [] };
+  const m = unwrapViewOnceMessage(rawM);
+
+  const contextInfo =
+    m.extendedTextMessage?.contextInfo ||
+    m.imageMessage?.contextInfo ||
+    m.videoMessage?.contextInfo ||
+    m.audioMessage?.contextInfo ||
+    m.stickerMessage?.contextInfo ||
+    rawM.extendedTextMessage?.contextInfo ||
+    null;
+
+  const mentionedJids = Array.isArray(contextInfo?.mentionedJid) ? contextInfo.mentionedJid : [];
+  const quotedRaw = contextInfo?.quotedMessage ? unwrapViewOnceMessage(contextInfo.quotedMessage) : null;
+  const quotedMsg = quotedRaw
+    ? {
+        key: {
+          remoteJid: msg.key.remoteJid,
+          fromMe: Boolean(
+            contextInfo.participant &&
+              normalizeJidUser(contextInfo.participant) === normalizeJidUser(msg.key.participant || "")
+          ),
+          id: contextInfo.stanzaId,
+          participant: contextInfo.participant,
+        },
+        message: quotedRaw,
+      }
+    : null;
+
+  const text =
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.imageMessage?.caption ||
+    m.videoMessage?.caption ||
+    "";
+
+  let hasMedia = false;
+  let mediaType = null;
+  if (m.imageMessage) {
+    hasMedia = true;
+    mediaType = "image";
+  } else if (m.videoMessage) {
+    hasMedia = true;
+    mediaType = "video";
+  } else if (m.audioMessage) {
+    hasMedia = true;
+    mediaType = "audio";
+  } else if (m.stickerMessage) {
+    hasMedia = true;
+    mediaType = "sticker";
+  }
+
+  return { text: String(text || ""), hasMedia, mediaType, quotedMsg, mentionedJids };
+}
+
+async function downloadBaileysMediaBuffer(messageObj) {
+  const unwrapped = unwrapViewOnceMessage(messageObj);
+  if (!unwrapped) return null;
+  const baileys = require("@whiskeysockets/baileys");
+  const { downloadContentFromMessage } = baileys;
+  if (typeof downloadContentFromMessage !== "function") return null;
+
+  const candidates = [
+    [unwrapped.imageMessage, "image"],
+    [unwrapped.videoMessage, "video"],
+    [unwrapped.audioMessage, "audio"],
+    [unwrapped.stickerMessage, "sticker"],
+    [unwrapped.documentMessage, "document"],
+  ];
+
+  for (const [content, mediaKind] of candidates) {
+    if (!content) continue;
+    const stream = await downloadContentFromMessage(content, mediaKind);
+    const chunks = [];
+    for await (const chunk of stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    if (chunks.length > 0) {
+      return { buffer: Buffer.concat(chunks), kind: mediaKind };
+    }
+  }
+  return null;
+}
+
+async function processMediaCommand(sock, chatId, msg, result) {
+  const candidates = [result.quotedMsg?.message, msg?.message].filter(Boolean);
+  let downloaded = null;
+  if (result.mediaBuffer && Buffer.isBuffer(result.mediaBuffer) && result.mediaBuffer.length > 20) {
+    downloaded = { buffer: result.mediaBuffer, kind: result.mediaType || "image" };
+  } else {
+    for (const mObj of candidates) {
+      const got = await downloadBaileysMediaBuffer(unwrapViewOnceMessage(mObj));
+      if (got && got.buffer && got.buffer.length > 20) {
+        downloaded = got;
+        break;
+      }
+    }
+  }
+
+  if (!downloaded || !downloaded.buffer?.length) {
+    await sock.sendMessage(
+      chatId,
+      { text: "❌ کسی تصویر یا ویڈیو کے ساتھ یا اس کا ریپلائی کر کے `.s` یا `.sticker` بھیجیں۔" },
+      { quoted: msg }
+    );
+    return;
+  }
+
+  try {
+    const stickerBuf = await buildStickerBuffer(downloaded.buffer, downloaded.kind);
+    await sock.sendMessage(chatId, { sticker: stickerBuf, mimetype: "image/webp" }, { quoted: msg });
+  } catch (err) {
+    await sock.sendMessage(
+      chatId,
+      { text: `❌ اسٹیکر بنانے میں مسئلہ آیا (${err?.message || "sticker failed"})۔` },
+      { quoted: msg }
+    );
+  }
+}
+
+async function sendLocalAudioFile(sock, chatId, fileName, msg, ptt = false) {
+  if (!fileName || typeof sock.sendMessage !== "function") return false;
+  const fullPath = resolveMediaFilePath(fileName);
+  if (!fs.existsSync(fullPath)) return false;
+  const fileBuffer = fs.readFileSync(fullPath);
+  if (!fileBuffer || fileBuffer.byteLength < 100) return false;
+  const lower = fileName.toLowerCase();
+  const mimetype = lower.endsWith(".mp3")
+    ? "audio/mpeg"
+    : lower.endsWith(".opus") || lower.endsWith(".ogg")
+    ? "audio/ogg; codecs=opus"
+    : "audio/mp4";
+  await sock.sendMessage(chatId, { audio: fileBuffer, mimetype, ptt }, { quoted: msg });
+  return true;
+}
+
+async function sendReactionEmoji(sock, chatId, key, emoji) {
+  if (!emoji || !key || typeof sock.sendMessage !== "function") return;
+  await sock.sendMessage(chatId, { react: { text: emoji, key } }).catch(() => {});
+}
+
+async function handleIncomingMessage({
+  text,
+  senderId,
+  chatId,
+  isGroup = false,
+  isOwner = false,
+  isAdmin = false,
+  groupMeta = {},
+  quotedMsg = null,
+  hasMedia = false,
+  mediaType = null,
+  sessionNumber = "",
+  receivedAt = Date.now(),
+}) {
+  const senderNum = normalizeJidUser(senderId);
+  const owner = Boolean(isOwner || isAuthorizedOwner(senderNum));
+  const state = store.getState();
+  const blocked = new Set(state.blockedUsers || []);
+  const allowed = new Set(state.allowedUsers || []);
+
+  if (blocked.has(senderNum) && !owner) return { handled: true, type: "silent" };
+  if (getBotMode() === "PRIVATE" && !owner && !allowed.has(senderNum)) {
+    return { handled: true, type: "silent" };
+  }
+
+  const parsed = parseCommand(text, state.prefix || ".");
+  if (!parsed) return { handled: false };
+  if (OWNER_ONLY_COMMANDS.has(parsed.command) && !owner) return { handled: true, type: "silent" };
+
+  if (typeof handleLiveControlCommand === "function") {
+    const liveRes = await handleLiveControlCommand({
+      command: parsed.command,
+      args: parsed.args,
+      rawArgs: parsed.rawArgs,
+      chatId,
+      senderId,
+      senderNum,
+      isGroup,
+      isOwner: owner,
+      isAdmin: Boolean(isAdmin || owner),
+      groupMeta,
+      quotedMsg,
+      hasMedia,
+      mediaType,
+      store,
+      setBotMode,
+      getBotMode,
+    });
+    if (liveRes && liveRes.handled) return liveRes;
+  }
+
+  return execute100Command({
+    command: parsed.command,
+    args: parsed.args,
+    rawArgs: parsed.rawArgs,
+    chatId,
+    senderId,
+    senderNum,
+    isGroup,
+    isOwner: owner,
+    isAdmin: Boolean(isAdmin || owner),
+    groupMeta,
+    quotedMsg,
+    hasMedia,
+    mediaType,
+    store,
+    runtime: {
+      startTime,
+      receivedAt,
+      sessionNumber,
+      ownerNumber: getConfiguredOwnerNumber(),
+      socketConnected: connectedNumbers.size > 0,
+      getConnectedSessionCount,
+      getActiveSessionNumbers,
+      lastError: lastConnectionError,
+    },
+  });
+}
+
+async function attachSocketEvents(sock, cleanNumber) {
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
     if (type !== "notify") return;
     for (const msg of messages || []) {
       try {
         if (!msg?.message || !msg?.key) continue;
         const chatId = msg.key.remoteJid;
-        if (!chatId || chatId === "status@broadcast") continue;
+        if (!chatId || chatId === "status@broadcast" || msg.message.reactionMessage || msg.message.protocolMessage) continue;
 
+        const state = store.getState();
         const isGroup = chatId.endsWith("@g.us");
         const senderId = isGroup ? msg.key.participant || "" : chatId;
         const senderNum = normalizeJidUser(senderId);
-        const owner = isRealOwner(senderNum);
-
-        const state = store.getState();
+        const owner = isAuthorizedOwner(senderNum);
         const blocked = new Set(state.blockedUsers || []);
         const allowed = new Set(state.allowedUsers || []);
 
         if (blocked.has(senderNum) && !owner) continue;
-        if (state.mode === "PRIVATE" && !owner && !allowed.has(senderNum)) continue;
+        if (getBotMode() === "PRIVATE" && !owner && !allowed.has(senderNum)) continue;
 
-        const text =
-          msg.message.conversation ||
-          msg.message.extendedTextMessage?.text ||
-          msg.message.imageMessage?.caption ||
-          msg.message.videoMessage?.caption ||
-          "";
+        const cdKey = `${senderNum || chatId}`;
+        const nowTs = Date.now();
+        if (nowTs - (userCommandCooldown.get(cdKey) || 0) < 250) continue;
+        userCommandCooldown.set(cdKey, nowTs);
 
-        const parsed = parseCommand(text, state.prefix || ".");
-        if (!parsed) continue;
-        if (OWNER_ONLY_COMMANDS.has(parsed.command) && !owner) continue;
+        const { text, hasMedia, mediaType, quotedMsg } = extractTextAndMedia(msg);
+        if (!text.trim() && !hasMedia) continue;
+        const trimmedText = text.trim();
+        const parsedDirect = parseCommand(trimmedText, state.prefix || ".");
 
-        if (typeof handleLiveControlCommand === "function") {
-          const liveRes = await handleLiveControlCommand({
-            command: parsed.command,
-            args: parsed.args,
-            rawArgs: parsed.rawArgs,
-            chatId,
-            senderId,
-            senderNum,
-            isGroup,
-            isOwner: owner,
-            isAdmin: owner,
-            store,
-            setBotMode: (m) => store.setMode(m),
-            getBotMode: () => store.getState().mode,
-          });
-          if (liveRes?.handled && liveRes.text) {
-            await sock.sendMessage(chatId, { text: liveRes.text }, { quoted: msg });
+        if (parsedDirect) {
+          if (OWNER_ONLY_COMMANDS.has(parsedDirect.command) && !owner) continue;
+
+          await sendReactionEmoji(sock, chatId, msg.key, COMMAND_REACTIONS[parsedDirect.command] || "⚡");
+
+          if (parsedDirect.command === "mode") {
+            const arg = String(parsedDirect.args[0] || "").toLowerCase();
+            if (arg === "private" || arg === "priv") {
+              const next = setBotMode("PRIVATE");
+              await sock.sendMessage(chatId, { text: `🔒 Bot mode set to *${next}*.` }, { quoted: msg });
+            } else if (arg === "public" || arg === "pub") {
+              const next = setBotMode("PUBLIC");
+              await sock.sendMessage(chatId, { text: `🌐 Bot mode set to *${next}*.` }, { quoted: msg });
+            } else {
+              await sock.sendMessage(
+                chatId,
+                { text: `⚙️ Current mode: *${getBotMode()}*\nUse: \`.mode private\` or \`.mode public\`` },
+                { quoted: msg }
+              );
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "pair") {
+            const targetPhone = normalizePhone(parsedDirect.rawArgs || parsedDirect.args[0] || "");
+            if (targetPhone.length < 8 || targetPhone.length > 15) {
+              await sock.sendMessage(
+                chatId,
+                { text: "❌ نمبر لکھیں، مثلاً: `.Pair 923256326517`" },
+                { quoted: msg }
+              );
+              continue;
+            }
+            await sock.sendMessage(
+              chatId,
+              { text: `⏳ Pairing code تیار کیا جا رہا ہے برائے *+${targetPhone}*...` },
+              { quoted: msg }
+            );
+            try {
+              const code = await requestRealWhatsAppPairingCode(targetPhone);
+              if (code === "ALREADY_CONNECTED") {
+                await sock.sendMessage(
+                  chatId,
+                  { text: `✅ *+${targetPhone}* پہلے سے منسلک (Connected) ہے۔` },
+                  { quoted: msg }
+                );
+              } else {
+                await sock.sendMessage(
+                  chatId,
+                  {
+                    text: [
+                      "🔐 *WHATSAPP PAIRING CODE*",
+                      "",
+                      `📱 *Number* : +${targetPhone}`,
+                      `🔑 *Code*   : *${code}*`,
+                      "",
+                      "WhatsApp > Linked Devices > Link with phone number میں یہ کوڈ درج کریں۔",
+                    ].join("\n"),
+                  },
+                  { quoted: msg }
+                );
+              }
+            } catch (pairErr) {
+              await sock.sendMessage(
+                chatId,
+                { text: `❌ Pairing code حاصل نہیں ہو سکا: ${pairErr?.message || "Error"}` },
+                { quoted: msg }
+              );
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "menu") {
+            const menuText = buildStyledBotMenu(state);
+            const ctx = buildForwardedChannelContext();
+            const dpUrl = config.officialDpUrl || process.env.OFFICIAL_DP_URL || "";
+            if (dpUrl) {
+              await sock
+                .sendMessage(chatId, { image: { url: dpUrl }, caption: menuText, contextInfo: ctx }, { quoted: msg })
+                .catch(async () => {
+                  await sock.sendMessage(chatId, { text: menuText, contextInfo: ctx }, { quoted: msg });
+                });
+            } else {
+              await sock.sendMessage(chatId, { text: menuText, contextInfo: ctx }, { quoted: msg });
+            }
+            await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
+            continue;
+          }
+
+          if (parsedDirect.command === "sticker") {
+            await processMediaCommand(sock, chatId, msg, { tool: "s", quotedMsg, mediaType });
+            continue;
+          }
+
+          if (parsedDirect.command === "play" || parsedDirect.command === "song") {
+            const out = await getSongTrack(parsedDirect.rawArgs);
+            await sock.sendMessage(chatId, { text: out.text }, { quoted: msg });
+            if (out.audioBuffer && Buffer.isBuffer(out.audioBuffer) && out.audioBuffer.byteLength > 8192) {
+              await sock.sendMessage(
+                chatId,
+                { audio: out.audioBuffer, mimetype: out.audioMimetype || "audio/mpeg", ptt: false },
+                { quoted: msg }
+              );
+            }
+            continue;
+          }
+
+          if (parsedDirect.command === "me") {
+            await sendLocalAudioFile(sock, chatId, getNextMeOpusFileName(), msg, true);
             continue;
           }
         }
 
-        if (parsed.command === "play" || parsed.command === "song" || parsed.command === "music" || parsed.command === "ytsearch") {
-          const track = await getSongTrack(parsed.rawArgs);
-          await sock.sendMessage(chatId, { text: track.text }, { quoted: msg });
-          if (track.ok && track.audioBuffer) {
+        const result = await handleIncomingMessage({
+          text: trimmedText,
+          senderId,
+          chatId,
+          isGroup,
+          isOwner: owner,
+          isAdmin: owner,
+          quotedMsg,
+          hasMedia,
+          mediaType,
+          sessionNumber: cleanNumber,
+          receivedAt: Date.now(),
+        });
+
+        if (!result || !result.handled || result.type === "silent") continue;
+
+        if (result.type === "menu") {
+          const menuText = buildStyledBotMenu(state);
+          const ctx = buildForwardedChannelContext();
+          const dpUrl = config.officialDpUrl || process.env.OFFICIAL_DP_URL || "";
+          if (dpUrl) {
+            await sock
+              .sendMessage(chatId, { image: { url: dpUrl }, caption: menuText, contextInfo: ctx }, { quoted: msg })
+              .catch(async () => {
+                await sock.sendMessage(chatId, { text: menuText, contextInfo: ctx }, { quoted: msg });
+              });
+          } else {
+            await sock.sendMessage(chatId, { text: menuText, contextInfo: ctx }, { quoted: msg });
+          }
+          await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
+          continue;
+        }
+
+        if (result.type === "owner_with_audio") {
+          if (result.text) await sock.sendMessage(chatId, { text: result.text }, { quoted: msg });
+          await sendLocalAudioFile(sock, chatId, OWNER_AUDIO, msg, false);
+          continue;
+        }
+
+        if (result.type === "media_process") {
+          await processMediaCommand(sock, chatId, msg, result);
+          continue;
+        }
+
+        if (result.type === "search_query" && ["play", "song", "music", "ytsearch"].includes(result.provider)) {
+          const out = await getSongTrack(result.query);
+          await sock.sendMessage(chatId, { text: out.text }, { quoted: msg });
+          if (out.audioBuffer && Buffer.isBuffer(out.audioBuffer) && out.audioBuffer.byteLength > 8192) {
             await sock.sendMessage(
               chatId,
-              { audio: track.audioBuffer, mimetype: track.audioMimetype || "audio/mpeg", ptt: false },
+              { audio: out.audioBuffer, mimetype: out.audioMimetype || "audio/mpeg", ptt: false },
               { quoted: msg }
             );
           }
           continue;
         }
 
-        if (parsed.command === "sticker" || parsed.command === "s" || parsed.command === "as") {
-          const baileys = require("@whiskeysockets/baileys");
-          const downloadContentFromMessage = baileys.downloadContentFromMessage;
-          const imgMsg = msg.message.imageMessage || msg.message.extendedTextMessage?.contextInfo?.quotedMessage?.imageMessage;
-          const vidMsg = msg.message.videoMessage || msg.message.extendedTextMessage?.contextInfo?.quotedMessage?.videoMessage;
-          const target = imgMsg || vidMsg;
-          const kind = imgMsg ? "image" : vidMsg ? "video" : null;
-          if (!target || !kind || typeof downloadContentFromMessage !== "function") {
-            await sock.sendMessage(chatId, { text: "Reply to an image or video with `.s` or `.sticker`." }, { quoted: msg });
-            continue;
-          }
-          const stream = await downloadContentFromMessage(target, kind);
-          const chunks = [];
-          for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-          const webp = await buildStickerBuffer(Buffer.concat(chunks), kind);
-          await sock.sendMessage(chatId, { sticker: webp, mimetype: "image/webp" }, { quoted: msg });
-          continue;
-        }
-
-        const cmdRes = await execute100Command({
-          command: parsed.command,
-          args: parsed.args,
-          rawArgs: parsed.rawArgs,
-          chatId,
-          senderId,
-          senderNum,
-          isGroup,
-          isOwner: owner,
-          isAdmin: owner,
-          store,
-          runtime: {
-            startTime,
-            sessionNumber: phone,
-            ownerNumber: getConfiguredOwnerNumber(),
-            socketConnected: getConnectedSessionCount() > 0,
-            getConnectedSessionCount,
-            getActiveSessionNumbers,
-            lastError: lastConnectionError,
-          },
-        });
-
-        if (cmdRes?.handled && cmdRes.text) {
-          await sock.sendMessage(chatId, { text: cmdRes.text }, { quoted: msg });
+        if (result.text) {
+          await sock.sendMessage(chatId, { text: result.text }, { quoted: msg });
         }
       } catch (err) {
         lastConnectionError = err?.message || String(err);
+        console.error(`[ShahzadXMD] Error (${cleanNumber}):`, lastConnectionError);
       }
     }
   });
@@ -254,15 +803,24 @@ async function attachSocketEvents(sock, phone) {
 async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}) {
   const cleanNumber = normalizePhone(phoneNumber);
   if (cleanNumber.length < 8 || cleanNumber.length > 15) {
-    throw new Error("Enter a valid phone number with country code (8 to 15 digits).");
+    throw new Error("Enter a valid WhatsApp phone number with country code (8 to 15 digits).");
   }
 
   return withSessionLock(cleanNumber, async () => {
+    if (wantCode) {
+      const now = Date.now();
+      const lastReq = pairRateLimit.get(cleanNumber) || 0;
+      if (now - lastReq < 4000) {
+        throw new Error("Please wait a few seconds before requesting another pairing code.");
+      }
+      pairRateLimit.set(cleanNumber, now);
+    }
+
     const baileys = require("@whiskeysockets/baileys");
     const makeWASocket = baileys.default || baileys.makeWASocket;
     const { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason, Browsers } = baileys;
 
-    const existing = socketsByPhone.get(cleanNumber);
+    const existing = activeSockets.get(cleanNumber);
     if (existing && !wantCode) {
       const currentInfo = sessionStatusByPhone.get(cleanNumber);
       if (currentInfo?.connected) {
@@ -275,7 +833,8 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
         existing.ev.removeAllListeners();
         existing.end(undefined);
       } catch {}
-      socketsByPhone.delete(cleanNumber);
+      activeSockets.delete(cleanNumber);
+      setSessionStatus(cleanNumber, "disconnected");
     }
 
     const sessionDir = path.join(SESSIONS_ROOT, cleanNumber);
@@ -286,8 +845,8 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
 
     const { version } = await withTimeout(
       fetchLatestBaileysVersion(),
-      15000,
-      "Timed out while fetching WhatsApp version."
+      12000,
+      "WhatsApp version fetch timeout."
     );
 
     const browserTuple =
@@ -303,11 +862,12 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
       qrTimeout: 60000,
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 60000,
+      keepAliveIntervalMs: 15000,
       markOnlineOnConnect: false,
       syncFullHistory: false,
     });
 
-    socketsByPhone.set(cleanNumber, sock);
+    activeSockets.set(cleanNumber, sock);
     await attachSocketEvents(sock, cleanNumber);
     sock.ev.on("creds.update", saveCreds);
 
@@ -316,14 +876,17 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
       if (connection === "open") {
         lastConnectionError = null;
         setSessionStatus(cleanNumber, "open", { lastError: null });
+        console.log(`[ShahzadXMD] WhatsApp linked & open: +${cleanNumber}`);
       } else if (connection === "close") {
-        if (socketsByPhone.get(cleanNumber) === sock) {
-          socketsByPhone.delete(cleanNumber);
+        if (activeSockets.get(cleanNumber) === sock) {
+          activeSockets.delete(cleanNumber);
         }
         const statusCode =
           lastDisconnect?.error?.output?.statusCode || lastDisconnect?.error?.statusCode;
-        const reasonText = lastDisconnect?.error?.message || `Closed (${statusCode || "unknown"})`;
+        const reasonText =
+          lastDisconnect?.error?.message || `Disconnected (${statusCode || "unknown"})`;
         lastConnectionError = reasonText;
+        console.log(`[ShahzadXMD] Socket closed (+${cleanNumber}):`, reasonText);
 
         if (statusCode === DisconnectReason?.loggedOut) {
           setSessionStatus(cleanNumber, "logged_out", { lastError: reasonText });
@@ -337,7 +900,7 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
               lastConnectionError = err?.message || String(err);
               setSessionStatus(cleanNumber, "disconnected", { lastError: lastConnectionError });
             });
-          }, 3000);
+          }, 2500);
         }
       }
     });
@@ -400,6 +963,229 @@ function createWebServer() {
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
 
+  app.get("/", (req, res) => {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SHAHZAD ZAKHMI 007 — SHAHZAD MD</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Courier New", Courier, monospace;
+      background-color: #030704;
+      background-image:
+        linear-gradient(rgba(0, 255, 102, 0.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 255, 102, 0.05) 1px, transparent 1px),
+        radial-gradient(circle at top, rgba(0, 255, 102, 0.14), #030704 70%);
+      background-size: 28px 28px, 28px 28px, 100% 100%;
+      color: #dcfce7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+    .panel {
+      width: 100%;
+      max-width: 480px;
+      background: rgba(6, 15, 10, 0.92);
+      border: 1px solid rgba(0, 255, 102, 0.45);
+      box-shadow: 0 0 28px rgba(0, 255, 102, 0.16), inset 0 0 18px rgba(0, 255, 102, 0.05);
+      border-radius: 18px;
+      padding: 24px;
+    }
+    .tag {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(0, 255, 102, 0.45);
+      background: rgba(0, 255, 102, 0.09);
+      color: #00ff66;
+      font-size: 11px;
+      font-weight: bold;
+      margin-bottom: 6px;
+    }
+    h1 { margin: 0; font-size: 20px; color: #00ff66; }
+    .sub { margin: 4px 0 0; color: #86efac; font-size: 12px; }
+    .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 16px 0; }
+    .stat-box {
+      background: rgba(2, 10, 5, 0.88);
+      border: 1px solid rgba(0, 255, 102, 0.25);
+      border-radius: 10px;
+      padding: 10px 8px;
+      text-align: center;
+    }
+    .stat-label { font-size: 10px; color: #86efac; }
+    .stat-val { font-size: 14px; font-weight: bold; color: #00ff66; margin-top: 4px; }
+    .form-row { display: grid; grid-template-columns: 112px 1fr; gap: 8px; margin-bottom: 12px; }
+    select, input {
+      width: 100%;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(0, 255, 102, 0.35);
+      background: #020905;
+      color: #00ff66;
+      font-family: inherit;
+      font-size: 14px;
+    }
+    .btn-pair {
+      width: 100%;
+      padding: 13px;
+      border: 1px solid #00ff66;
+      border-radius: 10px;
+      background: rgba(0, 255, 102, 0.16);
+      color: #00ff66;
+      font-family: inherit;
+      font-weight: bold;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .result {
+      margin-top: 14px;
+      padding: 14px;
+      border-radius: 10px;
+      background: #020905;
+      border: 1px solid rgba(0, 255, 102, 0.35);
+      font-size: 13px;
+    }
+    .code-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+    .code-val { font-size: 22px; font-weight: bold; letter-spacing: 3px; color: #00ff66; }
+    .btn-copy {
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid #00ff66;
+      background: rgba(0, 255, 102, 0.14);
+      color: #00ff66;
+      font-family: inherit;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .err { color: #f87171; }
+    .footer-links { margin-top: 16px; display: flex; gap: 10px; flex-wrap: wrap; }
+    .channel-btn {
+      flex: 1;
+      text-align: center;
+      text-decoration: none;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(250, 204, 21, 0.65);
+      background: rgba(250, 204, 21, 0.12);
+      color: #fde047;
+      font-weight: bold;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <div class="tag">NEON MATRIX • BAILEYS ENGINE</div>
+    <h1>SHAHZAD ZAKHMI 007</h1>
+    <p class="sub">SHAHZAD MD — WhatsApp Pairing Portal</p>
+
+    <div class="stats-grid">
+      <div class="stat-box"><div class="stat-label">API Status</div><div id="stApi" class="stat-val">CHECKING</div></div>
+      <div class="stat-box"><div class="stat-label">Sessions</div><div id="stSessions" class="stat-val">0</div></div>
+      <div class="stat-box"><div class="stat-label">Commands</div><div id="stCmds" class="stat-val">${getMenuCommandCount()}</div></div>
+    </div>
+
+    <div class="form-row">
+      <select id="cc">
+        <option value="92" selected>🇵🇰 +92</option>
+        <option value="91">🇮🇳 +91</option>
+        <option value="971">🇦🇪 +971</option>
+        <option value="966">🇸🇦 +966</option>
+        <option value="1">🇺🇸 +1</option>
+        <option value="44">🇬🇧 +44</option>
+      </select>
+      <input id="phone" type="tel" autocomplete="off" placeholder="3256326517 or 923256326517" />
+    </div>
+
+    <button id="btn" type="button" class="btn-pair">⚡ Generate Pairing Code</button>
+    <div id="out" class="result" style="display:none;"></div>
+
+    <div class="footer-links">
+      <a class="channel-btn" href="${getChannelUrl()}" target="_blank" rel="noopener noreferrer">
+        👑 Join WhatsApp Channel
+      </a>
+    </div>
+  </div>
+
+  <script>
+    let latestPairCode = "";
+    function showOutput(htmlContent) {
+      const out = document.getElementById("out");
+      if (!out) return;
+      out.style.display = "block";
+      out.innerHTML = htmlContent;
+    }
+    async function refreshHealth() {
+      try {
+        const r = await fetch("/health");
+        const j = await r.json();
+        document.getElementById("stApi").textContent = r.ok && j.status === "ok" ? "ONLINE" : "DEGRADED";
+        document.getElementById("stSessions").textContent = String(j.connectedSessions ?? 0);
+        if (j.totalCommands) document.getElementById("stCmds").textContent = String(j.totalCommands);
+      } catch {
+        document.getElementById("stApi").textContent = "OFFLINE";
+      }
+    }
+    function buildFullPhone() {
+      const cc = String(document.getElementById("cc").value || "").replace(/[^0-9]/g, "");
+      const raw = String(document.getElementById("phone").value || "").replace(/[^0-9]/g, "");
+      if (!raw) return "";
+      if (raw.startsWith(cc) && raw.length >= 10) return raw;
+      if (raw.startsWith("0") && raw.length >= 10) return cc + raw.slice(1);
+      return cc + raw;
+    }
+    async function pairNow() {
+      const btn = document.getElementById("btn");
+      const phone = buildFullPhone();
+      if (phone.length < 8 || phone.length > 15) {
+        showOutput("<span class='err'>Error: Enter a valid phone number (8-15 digits).</span>");
+        return;
+      }
+      btn.disabled = true;
+      showOutput("Generating pairing code for +" + phone + "...");
+      try {
+        const res = await fetch("/api/pair", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone, phoneNumber: phone })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          showOutput("<span class='err'>Error: " + (data.message || "Failed") + "</span>");
+        } else if (data.alreadyLinked) {
+          showOutput("Status: Already connected ✓ (+" + phone + ")");
+        } else {
+          latestPairCode = String(data.code || data.pairingCode || "").trim();
+          showOutput(
+            "<div>Pairing Code for +" + phone + ":</div>" +
+            "<div class='code-line'><span class='code-val'>" + latestPairCode + "</span>" +
+            "<button id='copyBtn' type='button' class='btn-copy'>Copy</button></div>"
+          );
+          document.getElementById("copyBtn").addEventListener("click", () => {
+            if (navigator.clipboard) navigator.clipboard.writeText(latestPairCode).catch(() => {});
+          });
+        }
+        refreshHealth();
+      } catch (e) {
+        showOutput("<span class='err'>Error: " + e.message + "</span>");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+    document.getElementById("btn").addEventListener("click", pairNow);
+    refreshHealth();
+  </script>
+</body>
+</html>`);
+  });
+
   app.get("/health", (req, res) => {
     const st = store.getState();
     res.status(200).json({
@@ -407,6 +1193,7 @@ function createWebServer() {
       botName: st.botName,
       ownerName: st.ownerName,
       connectedSessions: getConnectedSessionCount(),
+      totalCommands: getMenuCommandCount(),
       uptimeMs: Date.now() - startTime,
       lastError: lastConnectionError,
     });
@@ -471,6 +1258,7 @@ module.exports = {
   ALL_100_COMMANDS,
   buildMenuText,
   parseCommand,
+  handleIncomingMessage,
   createWebServer,
   requestRealWhatsAppPairingCode,
   startOrPairWhatsAppSession,
