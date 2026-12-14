@@ -30,7 +30,6 @@ const DEFAULT_DP_URL =
 
 const groupWarnings = new Map();
 const afkUsers = new Map();
-// Anti-link is ON by default on login/start; groups in disabledGroups are OFF until .on / .antilink on
 let antiLinkAutoEnabled = true;
 const antiLinkDisabledGroups = new Set();
 const antiLinkStrikes = new Map();
@@ -85,7 +84,7 @@ const connectedNumbers = new Set();
 const sessionStatusByPhone = new Map();
 const sessionLocksByPhone = new Map();
 const pairRateLimit = new Map();
-const userCommandCooldown = new Map();
+const processedMsgIds = new Map();
 
 let lastConnectionError = null;
 let meOpusIndex = 0;
@@ -447,18 +446,41 @@ function getConfiguredOwnerNumber() {
 }
 
 function isAuthorizedOwner(senderNum, sessionPhone = "", isFromMe = false) {
-  const ownerNum = getConfiguredOwnerNumber();
-  if (ownerNum && senderNum && senderNum === ownerNum) return true;
-  if (sessionPhone && senderNum && senderNum === normalizePhone(sessionPhone)) return true;
   if (isFromMe) return true;
+  const ownerNum = getConfiguredOwnerNumber();
+  const sessNum = normalizePhone(sessionPhone);
+  if (ownerNum && senderNum && senderNum === ownerNum) return true;
+  if (sessNum && senderNum && senderNum === sessNum) return true;
   return false;
+}
+
+function canUserUseBot(senderNum, sessionPhone = "", isFromMe = false, state = store.getState()) {
+  if (isAuthorizedOwner(senderNum, sessionPhone, isFromMe)) return true;
+  const blocked = new Set(state?.blockedUsers || []);
+  if (senderNum && blocked.has(senderNum)) return false;
+  if (getBotMode() === "PRIVATE") {
+    const allowed = new Set(state?.allowedUsers || []);
+    return Boolean(senderNum && allowed.has(senderNum));
+  }
+  return true;
 }
 
 function containsAnyLink(text = "") {
   if (!text || typeof text !== "string") return false;
-  return /(https?:\/\/|www\.|chat\.whatsapp\.com\/|whatsapp\.com\/channel\/|t\.me\/|discord\.gg\/|youtube\.com\/|youtu\.be\/|instagram\.com\/|tiktok\.com\/|facebook\.com\/)/i.test(
+  return /(https?:\/\/|www\.|chat\.whatsapp\.com\/|whatsapp\.com\/channel\/|t\.me\/|discord\.gg\/|youtube\.com\/|youtu.be\/|instagram\.com\/|tiktok\.com\/|facebook\.com\/)/i.test(
     text
   );
+}
+
+function markMessageOnce(msgId) {
+  if (!msgId) return true;
+  const now = Date.now();
+  for (const [k, ts] of processedMsgIds.entries()) {
+    if (now - ts > 60000) processedMsgIds.delete(k);
+  }
+  if (processedMsgIds.has(msgId)) return false;
+  processedMsgIds.set(msgId, now);
+  return true;
 }
 
 function setSessionStatus(phone, status, extra = {}) {
@@ -815,7 +837,7 @@ async function fetchGroupMetaSafe(sock, chatId) {
       const meta = await sock.groupMetadata(chatId);
       if (meta && Array.isArray(meta.participants)) return meta;
     } catch {}
-    await sleep(350);
+    await sleep(300);
   }
   return null;
 }
@@ -1163,13 +1185,6 @@ async function processMediaCommand(sock, chatId, msg, result) {
           { sticker: pack.stickerBuffer, mimetype: "image/webp" },
           { quoted: msg }
         );
-        if (pack.soundBuffer && pack.soundBuffer.byteLength > 256) {
-          await sock.sendMessage(
-            chatId,
-            { audio: pack.soundBuffer, mimetype: pack.soundMimetype || "audio/ogg; codecs=opus", ptt: true },
-            { quoted: msg }
-          );
-        }
       });
       return;
     }
@@ -1223,11 +1238,8 @@ async function handleIncomingMessage({
   const senderNum = normalizeJidUser(senderId);
   const owner = Boolean(isOwner || isAuthorizedOwner(senderNum, sessionNumber, false));
   const state = store.getState();
-  const blocked = new Set(state.blockedUsers || []);
-  const allowed = new Set(state.allowedUsers || []);
 
-  if (blocked.has(senderNum) && !owner) return { handled: true, type: "silent" };
-  if (getBotMode() === "PRIVATE" && !owner && !allowed.has(senderNum)) {
+  if (!canUserUseBot(senderNum, sessionNumber, owner, state)) {
     return { handled: true, type: "silent" };
   }
 
@@ -1300,10 +1312,12 @@ async function handleIncomingMessage({
 
 async function attachSocketEvents(sock, cleanNumber) {
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
-    if (type !== "notify") return;
+    if (type !== "notify" && type !== "append") return;
     for (const msg of messages || []) {
       try {
         if (!msg?.message || !msg?.key) continue;
+        if (!markMessageOnce(msg.key.id)) continue;
+
         const chatId = msg.key.remoteJid;
         if (!chatId || chatId === "status@broadcast" || msg.message.reactionMessage || msg.message.protocolMessage)
           continue;
@@ -1319,13 +1333,10 @@ async function attachSocketEvents(sock, cleanNumber) {
         const sessionNum = normalizeJidUser(sock?.user?.id || cleanNumber);
         const isSessionSelf = Boolean(msg?.key?.fromMe || (senderNum && sessionNum && senderNum === sessionNum));
         const owner = Boolean(isAuthorizedOwner(senderNum, cleanNumber, isSessionSelf));
-        const isPrivateMode = getBotMode() === "PRIVATE";
 
-        const blocked = new Set(state.blockedUsers || []);
-        const allowed = new Set(state.allowedUsers || []);
-
-        if (blocked.has(senderNum) && !owner) continue;
-        if (isPrivateMode && !owner && !allowed.has(senderNum)) continue;
+        if (!canUserUseBot(senderNum, cleanNumber, owner, state)) {
+          continue;
+        }
 
         const { text, hasMedia, mediaType, quotedMsg, mentionedJids } = extractTextAndMedia(msg);
         if (!text.trim() && !hasMedia) continue;
@@ -1344,10 +1355,6 @@ async function attachSocketEvents(sock, cleanNumber) {
             parsedDirect.command === "antilink_on" ||
             parsedDirect.command === "antilink_off")
         ) {
-          const cdKey = `${senderNum || chatId}:${msg.key.id || ""}`;
-          if (userCommandCooldown.has(cdKey)) continue;
-          userCommandCooldown.set(cdKey, Date.now());
-
           await sendReactionEmoji(sock, chatId, msg.key, COMMAND_REACTIONS[parsedDirect.command] || "🔗");
           if (!isGroup) {
             await sock.sendMessage(chatId, { text: "❌ Anti-link command only works in groups." }, { quoted: msg });
@@ -1406,10 +1413,6 @@ async function attachSocketEvents(sock, cleanNumber) {
           );
           if (handledLink) continue;
         }
-
-        const cdKey = `${senderNum || chatId}:${msg.key.id || ""}`;
-        if (userCommandCooldown.has(cdKey)) continue;
-        userCommandCooldown.set(cdKey, Date.now());
 
         if (parsedDirect) {
           if (OWNER_ONLY_COMMANDS.has(parsedDirect.command) && !owner) continue;
