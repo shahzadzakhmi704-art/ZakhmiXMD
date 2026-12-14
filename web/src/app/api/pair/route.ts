@@ -1,50 +1,47 @@
 import { NextRequest, NextResponse } from "next/server";
 
+const rateMap = new Map<string, number>();
+
 export async function POST(req: NextRequest) {
-  try {
-    const body = await req.json().catch(() => ({}));
-    const rawPhone = String(body?.phoneNumber || body?.phone || "");
-    const server = String(body?.server || "Server 1");
-    const digits = rawPhone.replace(/[^0-9]/g, "");
-
-    if (digits.length < 8 || digits.length > 15) {
-      return NextResponse.json(
-        { error: "Please enter a valid WhatsApp number with country code (8 to 15 digits)." },
-        { status: 400 }
-      );
-    }
-
-    const backendUrl = (process.env.WHATSAPP_SOCKET_API_URL || process.env.BOT_API_URL || "")
-      .trim()
-      .replace(/\/+$/, "");
-
-    if (!backendUrl) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error:
-            "Backend URL is not configured. Set WHATSAPP_SOCKET_API_URL or BOT_API_URL to your persistent Node.js server.",
-        },
-        { status: 501 }
-      );
-    }
-
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    const apiKey = (process.env.PAIR_API_KEY || "").trim();
-    if (apiKey) headers["x-api-key"] = apiKey;
-
-    const upstream = await fetch(`${backendUrl}/api/pair`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ phone: digits, phoneNumber: digits, server }),
-    });
-
-    const data = await upstream.json().catch(() => ({}));
-    return NextResponse.json(data, { status: upstream.status });
-  } catch {
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const now = Date.now();
+  const prev = rateMap.get(ip) || 0;
+  if (now - prev < 4000) {
     return NextResponse.json(
-      { error: "Unable to process pairing request." },
+      { success: false, message: "Too many requests. Please wait a few seconds." },
+      { status: 429 }
+    );
+  }
+  rateMap.set(ip, now);
+
+  const backendUrl = process.env.BOT_BACKEND_URL || process.env.BACKEND_URL || "";
+  const apiKey = process.env.PAIRING_API_KEY || "";
+
+  if (!backendUrl) {
+    return NextResponse.json(
+      { success: false, message: "Backend URL is not configured on the server." },
       { status: 500 }
     );
+  }
+
+  try {
+    const body = await req.json();
+    const res = await fetch(`${backendUrl.replace(/\/+$/, "")}/api/pair`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(apiKey ? { "x-api-key": apiKey } : {}),
+      },
+      body: JSON.stringify({
+        phone: body?.phone || body?.phoneNumber || "",
+        phoneNumber: body?.phoneNumber || body?.phone || "",
+      }),
+    });
+
+    const data = await res.json();
+    return NextResponse.json(data, { status: res.status });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Failed to reach pairing backend.";
+    return NextResponse.json({ success: false, message }, { status: 502 });
   }
 }
