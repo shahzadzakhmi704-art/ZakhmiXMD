@@ -10,16 +10,20 @@ fs.mkdirSync(TEMP_DIR, { recursive: true });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function resolveLocalAudio(fileName) {
+const LOVE_VOICE_FILE = "PTT-20261215-WA0015.opus";
+const MENU_VIDEO_FILE = "053726e44624d2c720af9f41f2ac121a.mp4";
+const MENU_EXTRA_AUDIO_FILE = "AUD-20261213-WA0063.opus";
+
+function resolveLocalMedia(fileName) {
   if (!fileName) return null;
-  const dirs = [
+  const candidates = [
     path.join(process.cwd(), "bot/media", fileName),
     path.join(__dirname, "bot/media", fileName),
     path.join(process.cwd(), "media", fileName),
     path.join(__dirname, "media", fileName),
     path.join(process.cwd(), fileName),
   ];
-  for (const p of dirs) {
+  for (const p of candidates) {
     if (fs.existsSync(p)) return p;
   }
   return null;
@@ -35,7 +39,7 @@ function findHackVoicePath() {
     "AUD-20261213-WA0063.opus",
   ];
   for (const name of candidates) {
-    const found = resolveLocalAudio(name);
+    const found = resolveLocalMedia(name);
     if (found) return found;
   }
   const mediaDirs = [
@@ -53,6 +57,37 @@ function findHackVoicePath() {
   return null;
 }
 
+async function sendLocalMediaFile(sock, chatId, msg, fileName, forcePtt = false) {
+  const fullPath = resolveLocalMedia(fileName);
+  if (!fullPath || !fs.existsSync(fullPath)) return false;
+
+  const buf = fs.readFileSync(fullPath);
+  if (!buf || buf.byteLength < 100) return false;
+
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".webm")) {
+    await sock.sendMessage(
+      chatId,
+      { video: buf, mimetype: "video/mp4" },
+      { quoted: msg }
+    );
+    return true;
+  }
+
+  const mimetype = lower.endsWith(".mp3")
+    ? "audio/mpeg"
+    : lower.endsWith(".opus") || lower.endsWith(".ogg")
+    ? "audio/ogg; codecs=opus"
+    : "audio/mp4";
+
+  await sock.sendMessage(
+    chatId,
+    { audio: buf, mimetype, ptt: Boolean(forcePtt || mimetype.includes("ogg")) },
+    { quoted: msg }
+  );
+  return true;
+}
+
 function unwrapMsg(msgObj) {
   if (!msgObj || typeof msgObj !== "object") return msgObj;
   if (msgObj.viewOnceMessageV2?.message) return unwrapMsg(msgObj.viewOnceMessageV2.message);
@@ -68,7 +103,7 @@ function unwrapMsg(msgObj) {
 }
 
 function collectAllNestedMessages(obj, out = [], depth = 0) {
-  if (!obj || typeof obj !== "object" || depth > 8) return out;
+  if (!obj || typeof obj !== "object" || depth > 10) return out;
   out.push(obj);
   for (const val of Object.values(obj)) {
     if (val && typeof val === "object") {
@@ -336,7 +371,7 @@ function isQueryTitleMatch(query, candidateTitle = "") {
 
   const tokens = cleanQ.split(/\s+/).filter((t) => t.length >= 2);
   if (tokens.length === 0) return false;
-  return tokens.every((tok) => cleanT.includes(tok));
+  return tokens.some((tok) => cleanT.includes(tok));
 }
 
 async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
@@ -351,13 +386,15 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
   }
 
   try {
-    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=movie&entity=movie&limit=10`;
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=movie&entity=movie&limit=15`;
     const resp = await fetch(url);
     if (resp.ok) {
       const json = await resp.json();
       const results = Array.isArray(json?.results) ? json.results : [];
       const matched =
-        results.find((r) => isQueryTitleMatch(query, r.trackName || r.collectionName)) || null;
+        results.find((r) => isQueryTitleMatch(query, r.trackName || r.collectionName)) ||
+        results[0] ||
+        null;
 
       if (matched && (matched.trackName || matched.collectionName)) {
         const title = matched.trackName || matched.collectionName;
@@ -414,54 +451,12 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
     }
   } catch {}
 
-  try {
-    const archiveUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
-      `title:(${query}) AND mediatype:movies`
-    )}&fl[]=identifier,title,description&rows=5&page=1&output=json`;
-    const aRes = await fetch(archiveUrl);
-    if (aRes.ok) {
-      const aJson = await aRes.json();
-      const docs = Array.isArray(aJson?.response?.docs) ? aJson.response.docs : [];
-      const doc = docs.find((d) => isQueryTitleMatch(query, d?.title || d?.identifier));
-
-      if (doc?.identifier) {
-        const metaUrl = `https://archive.org/metadata/${encodeURIComponent(doc.identifier)}`;
-        const mRes = await fetch(metaUrl);
-        if (mRes.ok) {
-          const mJson = await mRes.json();
-          const files = Array.isArray(mJson?.files) ? mJson.files : [];
-          const mp4File = files.find(
-            (f) => typeof f?.name === "string" && f.name.toLowerCase().endsWith(".mp4")
-          );
-          if (mp4File?.name) {
-            const mp4Url = `https://archive.org/download/${encodeURIComponent(
-              doc.identifier
-            )}/${encodeURIComponent(mp4File.name)}`;
-            const vidBuf = await fetchVideoBufferSafe(mp4Url, 25000);
-            if (vidBuf) {
-              await sock.sendMessage(
-                chatId,
-                {
-                  video: vidBuf,
-                  mimetype: "video/mp4",
-                  caption: `🎬 *MOVIE CLIP — ${String(doc.title || query).toUpperCase()}*`,
-                },
-                { quoted: msg }
-              );
-              return true;
-            }
-          }
-        }
-      }
-    }
-  } catch {}
-
   await sock.sendMessage(
     chatId,
     {
       text: [
         `🎬 *MOVIE: ${query}*`,
-        "• *Status:* اس نام کی درست مووی کلپ دستیاب نہیں ہے۔ براہِ کرم مکمل یا درست مووی کا نام لکھیں۔",
+        "• *Status:* اس نام کی مووی کلپ فی الحال دستیاب نہیں ہو سکی، براہِ کرم مکمل یا دوسرا نام آزمائیں۔",
       ].join("\n"),
     },
     { quoted: msg }
@@ -469,26 +464,26 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
   return true;
 }
 
-async function sendValidatedAudioFromFile(sock, chatId, msg, inFile, dir, isVideo = false) {
-  const outOpus = path.join(dir, "voice_sticker.ogg");
-  const outMp3 = path.join(dir, "voice_sticker.mp3");
-
-  const opusArgs = isVideo
+async function buildOpusSoundFile(inFile, outOpus, isVideo = false, maxSec = 30) {
+  const safeSec = Math.min(30, Math.max(1, Number(maxSec) || 30));
+  const args = isVideo
     ? [
         "-y",
         "-i",
         inFile,
         "-vn",
         "-t",
-        "12",
+        String(safeSec),
+        "-c:a",
+        "libopus",
         "-ac",
         "1",
         "-ar",
         "48000",
-        "-c:a",
-        "libopus",
         "-b:a",
         "64k",
+        "-avoid_negative_ts",
+        "make_zero",
         outOpus,
       ]
     : [
@@ -496,47 +491,59 @@ async function sendValidatedAudioFromFile(sock, chatId, msg, inFile, dir, isVide
         "-i",
         inFile,
         "-t",
-        "12",
+        String(safeSec),
+        "-c:a",
+        "libopus",
         "-ac",
         "1",
         "-ar",
         "48000",
-        "-c:a",
-        "libopus",
         "-b:a",
         "64k",
+        "-avoid_negative_ts",
+        "make_zero",
         outOpus,
       ];
 
-  await execFileAsync("ffmpeg", opusArgs, { timeout: 35000 }).catch(() => {});
+  await execFileAsync("ffmpeg", args, { timeout: 40000 }).catch(() => {});
+  if (fs.existsSync(outOpus)) {
+    const size = fs.statSync(outOpus).size;
+    if (size > 200 && size <= 1024 * 1024) {
+      return fs.readFileSync(outOpus);
+    }
+  }
+  return null;
+}
 
-  if (fs.existsSync(outOpus) && fs.statSync(outOpus).size > 200) {
-    const opusBuf = fs.readFileSync(outOpus);
-    await sock.sendMessage(
-      chatId,
-      { audio: opusBuf, mimetype: "audio/ogg; codecs=opus", ptt: true },
-      { quoted: msg }
-    );
-    return true;
+async function sendSoundStickerOrFallback(sock, chatId, msg, stickerBuf, soundBuf) {
+  if (stickerBuf && soundBuf) {
+    const sentSoundSticker = await sock
+      .sendMessage(
+        chatId,
+        {
+          sticker: stickerBuf,
+          sound: soundBuf,
+        },
+        { quoted: msg }
+      )
+      .then(() => true)
+      .catch(() => false);
+
+    if (sentSoundSticker) return true;
   }
 
-  const mp3Args = isVideo
-    ? ["-y", "-i", inFile, "-vn", "-t", "12", "-acodec", "libmp3lame", "-ab", "128k", outMp3]
-    : ["-y", "-i", inFile, "-t", "12", "-acodec", "libmp3lame", "-ab", "128k", outMp3];
-
-  await execFileAsync("ffmpeg", mp3Args, { timeout: 35000 }).catch(() => {});
-
-  if (fs.existsSync(outMp3) && fs.statSync(outMp3).size > 200) {
-    const mp3Buf = fs.readFileSync(outMp3);
-    await sock.sendMessage(
-      chatId,
-      { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false },
-      { quoted: msg }
-    );
-    return true;
+  if (stickerBuf) {
+    await sock.sendMessage(chatId, { sticker: stickerBuf, mimetype: "image/webp" }, { quoted: msg });
   }
 
-  return false;
+  if (soundBuf) {
+    await sock.sendMessage(
+      chatId,
+      { audio: soundBuf, mimetype: "audio/ogg; codecs=opus", ptt: true },
+      { quoted: msg }
+    );
+  }
+  return true;
 }
 
 async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
@@ -548,7 +555,7 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
   if (!dl || !dl.buffer || dl.buffer.length < 32) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ کسی ویڈیو، تصویر یا وائس کا ریپلائی کر کے `.vs` لکھیں۔" },
+      { text: "❌ کسی ویڈیو، تصویر، اسٹیکر یا وائس کا ریپلائی کر کے `.vs` لکھیں (30 سیکنڈ تک)۔" },
       { quoted: msg }
     );
     return true;
@@ -557,29 +564,24 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
   const dir = fs.mkdtempSync(path.join(TEMP_DIR, "vs-"));
   const inFile = path.join(dir, "input.bin");
   const outWebp = path.join(dir, "sticker.webp");
+  const outOpus = path.join(dir, "sound.ogg");
 
   try {
     fs.writeFileSync(inFile, dl.buffer);
 
     if (dl.kind === "sticker") {
-      await sock.sendMessage(chatId, { sticker: dl.buffer, mimetype: "image/webp" }, { quoted: msg });
       const fallbackAudio = findHackVoicePath();
+      let soundBuf = null;
       if (fallbackAudio && fs.existsSync(fallbackAudio)) {
-        const aBuf = fs.readFileSync(fallbackAudio);
-        if (aBuf.byteLength > 200) {
-          const lower = fallbackAudio.toLowerCase();
-          const mime = lower.endsWith(".mp3")
-            ? "audio/mpeg"
-            : lower.endsWith(".opus") || lower.endsWith(".ogg")
-            ? "audio/ogg; codecs=opus"
-            : "audio/mp4";
-          await sock.sendMessage(
-            chatId,
-            { audio: aBuf, mimetype: mime, ptt: mime.includes("ogg") },
-            { quoted: msg }
-          );
+        soundBuf = await buildOpusSoundFile(fallbackAudio, outOpus, false, 30);
+        if (!soundBuf) {
+          const rawAud = fs.readFileSync(fallbackAudio);
+          if (rawAud.byteLength > 200 && rawAud.byteLength <= 1024 * 1024) {
+            soundBuf = rawAud;
+          }
         }
       }
+      await sendSoundStickerOrFallback(sock, chatId, msg, dl.buffer, soundBuf);
       return true;
     }
 
@@ -611,7 +613,7 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
           "-i",
           inFile,
           "-t",
-          "6",
+          "10",
           "-vf",
           "scale=512:512:force_original_aspect_ratio=decrease,fps=12",
           "-vcodec",
@@ -623,38 +625,54 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
         { timeout: 40000 }
       ).catch(() => {});
 
-      if (fs.existsSync(outWebp) && fs.statSync(outWebp).size > 200) {
+      const webpBuf =
+        fs.existsSync(outWebp) && fs.statSync(outWebp).size > 200
+          ? fs.readFileSync(outWebp)
+          : null;
+      const soundBuf = await buildOpusSoundFile(inFile, outOpus, true, 30);
+
+      if (!webpBuf && !soundBuf) {
         await sock.sendMessage(
           chatId,
-          { sticker: fs.readFileSync(outWebp), mimetype: "image/webp" },
+          { text: "❌ اس ویڈیو سے ساؤنڈ اسٹیکر یا 30 سیکنڈ کی آڈیو تیار نہیں ہو سکی۔" },
           { quoted: msg }
         );
+        return true;
       }
 
-      const audioSent = await sendValidatedAudioFromFile(sock, chatId, msg, inFile, dir, true);
-      if (!audioSent) {
-        await sock.sendMessage(
-          chatId,
-          { text: "❌ اس ویڈیو سے صاف آڈیو ٹریک تیار نہیں ہو سکا۔" },
-          { quoted: msg }
-        );
-      }
+      await sendSoundStickerOrFallback(sock, chatId, msg, webpBuf, soundBuf);
       return true;
     }
 
     if (dl.kind === "audio") {
-      const audioSent = await sendValidatedAudioFromFile(sock, chatId, msg, inFile, dir, false);
-      if (!audioSent) {
+      const soundBuf = await buildOpusSoundFile(inFile, outOpus, false, 30);
+      if (!soundBuf) {
         await sock.sendMessage(
           chatId,
-          { text: "❌ یہ آڈیو فائل درست فارمیٹ میں کنورٹ نہیں ہو سکی۔" },
+          { text: "❌ یہ آڈیو 30 سیکنڈ تک Opus فارمیٹ میں تیار نہیں ہو سکی۔" },
           { quoted: msg }
         );
+        return true;
       }
+      await sock.sendMessage(
+        chatId,
+        { audio: soundBuf, mimetype: "audio/ogg; codecs=opus", ptt: true },
+        { quoted: msg }
+      );
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+  return true;
+}
+
+async function sendLoveVoice(sock, chatId, msg) {
+  return sendLocalMediaFile(sock, chatId, msg, LOVE_VOICE_FILE, true);
+}
+
+async function sendMenuMediaBundle(sock, chatId, msg) {
+  await sendLocalMediaFile(sock, chatId, msg, MENU_VIDEO_FILE, false).catch(() => false);
+  await sendLocalMediaFile(sock, chatId, msg, MENU_EXTRA_AUDIO_FILE, true).catch(() => false);
   return true;
 }
 
@@ -759,5 +777,7 @@ module.exports = {
   numberedTagAll,
   searchMovieInfo,
   voiceStickerPack,
+  sendLoveVoice,
+  sendMenuMediaBundle,
   simulatedHackScan,
 };
