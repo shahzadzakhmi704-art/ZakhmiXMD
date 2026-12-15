@@ -1,4 +1,9 @@
-node_modules
-.git
+
+node_modules/
+.git/
 .env
 *.log
+sessions/
+*.tmp
+*.db
+*.sqlite
