@@ -111,7 +111,7 @@ function unwrapMsg(msgObj) {
 }
 
 function collectAllNestedMessages(obj, out = [], depth = 0) {
-  if (!obj || typeof obj !== "object" || depth > 14) return out;
+  if (!obj || typeof obj !== "object" || depth > 16) return out;
   out.push(obj);
   for (const val of Object.values(obj)) {
     if (val && typeof val === "object") {
@@ -128,33 +128,23 @@ function normalizePhoneDigits(jidOrPhone = "") {
 function getQuotedFromMsg(msg) {
   const raw = msg?.message;
   if (!raw) return null;
-  const m = unwrapMsg(raw);
-  const ctx =
-    m.extendedTextMessage?.contextInfo ||
-    m.imageMessage?.contextInfo ||
-    m.videoMessage?.contextInfo ||
-    m.audioMessage?.contextInfo ||
-    m.stickerMessage?.contextInfo ||
-    m.documentMessage?.contextInfo ||
-    m.buttonsResponseMessage?.contextInfo ||
-    m.interactiveResponseMessage?.contextInfo ||
-    raw.extendedTextMessage?.contextInfo ||
-    raw.imageMessage?.contextInfo ||
-    raw.videoMessage?.contextInfo ||
-    raw.audioMessage?.contextInfo ||
-    raw.stickerMessage?.contextInfo ||
-    null;
-  if (!ctx?.quotedMessage) return null;
-  return {
-    key: {
-      remoteJid: msg.key.remoteJid,
-      fromMe: false,
-      id: ctx.stanzaId,
-      participant: ctx.participant,
-    },
-    message: unwrapMsg(ctx.quotedMessage),
-    rawQuotedMessage: ctx.quotedMessage,
-  };
+  const allNodes = collectAllNestedMessages(raw);
+  for (const node of allNodes) {
+    const ctx = node?.contextInfo;
+    if (ctx && ctx.quotedMessage) {
+      return {
+        key: {
+          remoteJid: msg.key.remoteJid,
+          fromMe: false,
+          id: ctx.stanzaId || msg.key.id,
+          participant: ctx.participant || msg.key.participant,
+        },
+        message: unwrapMsg(ctx.quotedMessage),
+        rawQuotedMessage: ctx.quotedMessage,
+      };
+    }
+  }
+  return null;
 }
 
 async function downloadMediaFromMsg(msgObj, keyInfo = null) {
@@ -247,14 +237,7 @@ async function stickerToImage(sock, chatId, msg, quotedMsg) {
 
 async function revealViewOnce(sock, chatId, msg, quotedMsg, recentViewOnceStore = null) {
   const q = quotedMsg || getQuotedFromMsg(msg);
-  const sources = [
-    q?.rawQuotedMessage,
-    q?.message,
-    msg?.message?.extendedTextMessage?.contextInfo?.quotedMessage,
-    msg?.message?.imageMessage?.contextInfo?.quotedMessage,
-    msg?.message?.videoMessage?.contextInfo?.quotedMessage,
-    msg?.message,
-  ].filter(Boolean);
+  const sources = [q?.rawQuotedMessage, q?.message, msg?.message].filter(Boolean);
 
   let found = null;
   for (const src of sources) {
@@ -366,35 +349,6 @@ async function numberedTagAll(sock, chatId, msg, rawArgs = "") {
   return true;
 }
 
-async function fetchValidVideoBuffer(url, timeoutMs = 20000) {
-  if (!url || typeof url !== "string") return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36",
-      },
-    });
-    if (!res.ok) return null;
-    const contentType = String(res.headers.get("content-type") || "").toLowerCase();
-    if (contentType.includes("text/html") || contentType.includes("application/json")) {
-      return null;
-    }
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.byteLength < 65536 || buf.byteLength > 45 * 1024 * 1024) return null;
-    const head = buf.slice(0, 32).toString("latin1");
-    if (head.includes("<!DOCTYPE") || head.includes("<html")) return null;
-    return buf;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 function scoreMovieMatch(item, queryLower) {
   const title = String(item?.trackName || item?.collectionName || "").toLowerCase();
   const qTokens = queryLower
@@ -404,11 +358,11 @@ function scoreMovieMatch(item, queryLower) {
     .filter((t) => t.length >= 2);
   let score = 0;
   if (title === queryLower) score += 100;
-  if (title.includes(queryLower)) score += 50;
+  if (title.includes(queryLower)) score += 60;
   for (const tok of qTokens) {
-    if (title.includes(tok)) score += 20;
+    if (title.includes(tok)) score += 25;
   }
-  if (item?.previewUrl) score += 10;
+  if (item?.artworkUrl100) score += 10;
   return score;
 }
 
@@ -418,7 +372,7 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
     await sock.sendMessage(
       chatId,
       {
-        text: "Enter a movie name (Pakistani, Indian, or International), e.g. `.movie Jawan`, `.movie Pushpa`, or `.movie Maula Jatt`.",
+        text: "Enter a movie name, e.g. `.movie Pushpa`, `.movie Jawan`, or `.movie Maula Jatt`.",
       },
       { quoted: msg }
     );
@@ -437,8 +391,8 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
   for (const qTerm of queriesToTry) {
     const urls = [
       `https://itunes.apple.com/search?term=${encodeURIComponent(qTerm)}&media=movie&entity=movie&limit=20`,
-      `https://itunes.apple.com/search?term=${encodeURIComponent(qTerm)}&country=IN&media=movie&entity=movie&limit=15`,
-      `https://itunes.apple.com/search?term=${encodeURIComponent(qTerm)}&country=GB&media=movie&entity=movie&limit=15`,
+      `https://itunes.apple.com/search?term=${encodeURIComponent(qTerm)}&country=IN&media=movie&entity=movie&limit=20`,
+      `https://itunes.apple.com/search?term=${encodeURIComponent(qTerm)}&country=GB&media=movie&entity=movie&limit=20`,
     ];
 
     for (const url of urls) {
@@ -469,7 +423,6 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
     const poster = bestItem.artworkUrl100
       ? String(bestItem.artworkUrl100).replace("100x100bb", "600x600bb")
       : "";
-    const previewVideoUrl = bestItem.previewUrl || "";
 
     const caption = [
       `*MOVIE — ${title.toUpperCase()}*`,
@@ -479,21 +432,6 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
       "",
       desc,
     ].join("\n");
-
-    if (previewVideoUrl) {
-      const vidBuf = await fetchValidVideoBuffer(previewVideoUrl, 20000);
-      if (vidBuf) {
-        const sentBuf = await sock
-          .sendMessage(
-            chatId,
-            { video: vidBuf, mimetype: "video/mp4", caption },
-            { quoted: msg }
-          )
-          .then(() => true)
-          .catch(() => false);
-        if (sentBuf) return true;
-      }
-    }
 
     if (poster) {
       await sock
@@ -508,16 +446,22 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
   }
 
   try {
-    const wikiResp = await fetch(
-      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(cleanQuery)}`
-    );
-    if (wikiResp.ok) {
+    const searchCandidates = [`${cleanQuery} film`, `${cleanQuery} movie`, cleanQuery];
+    for (const term of searchCandidates) {
+      const wikiResp = await fetch(
+        `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(term)}`
+      );
+      if (!wikiResp.ok) continue;
       const wiki = await wikiResp.json();
-      if (wiki?.extract && !String(wiki.title || "").toLowerCase().includes("not found")) {
+      const extractText = String(wiki?.extract || "");
+      const titleText = String(wiki?.title || cleanQuery);
+      const isDisambig =
+        /may refer to/i.test(extractText) || wiki?.type === "disambiguation";
+      if (extractText && !isDisambig && !/not found/i.test(titleText)) {
         const caption = [
-          `*MOVIE INFO — ${String(wiki.title || cleanQuery).toUpperCase()}*`,
+          `*MOVIE — ${titleText.toUpperCase()}*`,
           "",
-          wiki.extract,
+          extractText,
         ].join("\n");
         const thumb = wiki?.thumbnail?.source || "";
         if (thumb) {
@@ -539,7 +483,7 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
     {
       text: [
         `*MOVIE: ${query}*`,
-        "*Status:* No exact movie match found. Try writing the exact movie name (e.g. `.movie Jawan` or `.movie Pushpa 2`).",
+        "*Status:* Movie not found. Try full title like `.movie Pushpa: The Rise` or `.movie Jawan`.",
       ].join("\n"),
     },
     { quoted: msg }
@@ -559,11 +503,11 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
       chatId,
       {
         text: [
-          "*AUDIO / SOUND STICKER*",
+          "*SOUND / VIDEO STICKER (`.vs`)*",
           "",
-          "1. Reply to a *video* with `.vs` or `.as` -> creates sticker + voice audio.",
-          "2. Reply to a *photo or sticker* with `.vs` or `.as` -> creates sticker.",
-          "3. Reply to an *audio / voice note* (max 40s) with `.vs` or `.as` -> converts voice note.",
+          "1. Reply to a *video* with `.vs` -> creates animated sticker + voice audio.",
+          "2. Reply to a *photo or sticker* with `.vs` -> creates sticker.",
+          "3. Reply to an *audio / voice note* with `.vs` -> converts voice note.",
         ].join("\n"),
       },
       { quoted: msg }
@@ -593,7 +537,7 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
   if (!sent) {
     await sock.sendMessage(
       chatId,
-      { text: "Failed to create sound sticker or audio from this media." },
+      { text: "Failed to create sticker or audio from this media." },
       { quoted: msg }
     );
   }
@@ -645,7 +589,7 @@ async function simulatedHackScan(sock, chatId, msg, rawArgs = "", quotedMsg = nu
         "*SHAHZAD ZAKHMI HEAVY TERMINAL v9.9*",
         "----------------------------------------",
         `*Target:* ${targetLabel}`,
-        `*Progress:* \`[${bar}] ${pct}%\``,
+        `*Progress:* \`[${bar}]${pct}%\``,
         "----------------------------------------",
         "```",
         scrollTape,
