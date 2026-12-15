@@ -8,8 +8,8 @@ const execFileAsync = promisify(execFile);
 const WORK_ROOT = path.join(os.tmpdir(), "shahzad-sound-sticker");
 fs.mkdirSync(WORK_ROOT, { recursive: true });
 
-async function videoToWebpSticker(inFile, outWebp, maxSec = 10, fps = 10) {
-  const safeSec = Math.min(30, Math.max(1, Number(maxSec) || 10));
+async function videoToWebpSticker(inFile, outWebp, maxSec = 8, fps = 10) {
+  const safeSec = Math.min(20, Math.max(1, Number(maxSec) || 8));
   const safeFps = Math.min(12, Math.max(6, Number(fps) || 10));
 
   await execFileAsync(
@@ -118,7 +118,7 @@ async function createAndSendSoundSticker({
     } else if (kind === "image") {
       stickerBuf = await imageToWebpSticker(inFile, outWebp).catch(() => null);
     } else if (kind === "video") {
-      stickerBuf = await videoToWebpSticker(inFile, outWebp, 10, 10).catch(() => null);
+      stickerBuf = await videoToWebpSticker(inFile, outWebp, 8, 10).catch(() => null);
     }
 
     let voiceBuf = null;
