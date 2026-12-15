@@ -208,7 +208,7 @@ async function stickerToImage(sock, chatId, msg, quotedMsg) {
   if (!found || found.kind !== "sticker") {
     await sock.sendMessage(
       chatId,
-      { text: "❌ کسی اسٹیکر کا ریپلائی کر کے `.toimg` لکھیں۔" },
+      { text: "Reply to a sticker with `.toimg` to convert it into an image." },
       { quoted: msg }
     );
     return true;
@@ -225,7 +225,7 @@ async function stickerToImage(sock, chatId, msg, quotedMsg) {
     const imgBuf = fs.existsSync(outPath) ? fs.readFileSync(outPath) : found.buffer;
     await sock.sendMessage(
       chatId,
-      { image: imgBuf, caption: "🖼️ *STICKER TO IMAGE*" },
+      { image: imgBuf, caption: "*STICKER TO IMAGE*" },
       { quoted: msg }
     );
   } finally {
@@ -257,7 +257,7 @@ async function revealViewOnce(sock, chatId, msg, quotedMsg) {
   if (!found) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ کسی View Once تصویر، ویڈیو یا وائس کا ریپلائی کر کے `.vv` لکھیں۔" },
+      { text: "Reply to a View Once photo, video, or voice note with `.vv`." },
       { quoted: msg }
     );
     return true;
@@ -266,13 +266,13 @@ async function revealViewOnce(sock, chatId, msg, quotedMsg) {
   if (found.kind === "image") {
     await sock.sendMessage(
       chatId,
-      { image: found.buffer, caption: "👁️ *VIEW ONCE PHOTO UNLOCKED*" },
+      { image: found.buffer, caption: "*VIEW ONCE PHOTO UNLOCKED*" },
       { quoted: msg }
     );
   } else if (found.kind === "video") {
     await sock.sendMessage(
       chatId,
-      { video: found.buffer, caption: "👁️ *VIEW ONCE VIDEO UNLOCKED*" },
+      { video: found.buffer, caption: "*VIEW ONCE VIDEO UNLOCKED*" },
       { quoted: msg }
     );
   } else if (found.kind === "audio") {
@@ -301,7 +301,7 @@ async function numberedTagAll(sock, chatId, msg, rawArgs = "") {
   if (!chatId.endsWith("@g.us") || typeof sock.groupMetadata !== "function") {
     await sock.sendMessage(
       chatId,
-      { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" },
+      { text: "This command only works inside groups." },
       { quoted: msg }
     );
     return true;
@@ -324,7 +324,7 @@ async function numberedTagAll(sock, chatId, msg, rawArgs = "") {
   if (mentions.length === 0) {
     await sock.sendMessage(
       chatId,
-      { text: "⚠️ گروپ ممبران نہیں مل سکے۔" },
+      { text: "No group participants found." },
       { quoted: msg }
     );
     return true;
@@ -332,9 +332,9 @@ async function numberedTagAll(sock, chatId, msg, rawArgs = "") {
 
   const note = String(rawArgs || "").trim();
   const outText = [
-    `📣 *TAG ALL — ${String(meta?.subject || "GROUP").toUpperCase()}*`,
-    note ? `• *Note:* ${note}` : "",
-    `• *Members:* ${mentions.length}`,
+    `*TAG ALL — ${String(meta?.subject || "GROUP").toUpperCase()}*`,
+    note ? `*Note:* ${note}` : "",
+    `*Members:* ${mentions.length}`,
     "",
     ...lines,
   ]
@@ -372,7 +372,7 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
   if (!query) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ مووی یا ٹریلر کا نام لکھیں، مثلاً:\n`.movie Jawan` یا `.movie Fast X`" },
+      { text: "Enter a movie or trailer name, e.g. `.movie Jawan` or `.movie Fast X`." },
       { quoted: msg }
     );
     return true;
@@ -397,18 +397,18 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
       const title = item.trackName || item.collectionName;
       const director = item.artistName || "N/A";
       const year = item.releaseDate ? String(item.releaseDate).slice(0, 4) : "N/A";
-      const genre = item.primaryGenreName || "Movie / Video";
-      const desc = item.longDescription || item.shortDescription || "تفصیل دستیاب نہیں ہے۔";
+      const genre = item.primaryGenreName || "Movie";
+      const desc = item.longDescription || item.shortDescription || "Description not available.";
       const poster = item.artworkUrl100
         ? String(item.artworkUrl100).replace("100x100bb", "600x600bb")
         : "";
       const previewVideoUrl = item.previewUrl || "";
 
       const caption = [
-        `🎬 *MOVIE — ${title.toUpperCase()}*`,
-        `• *Director:* ${director}`,
-        `• *Year:* ${year}`,
-        `• *Genre:* ${genre}`,
+        `*MOVIE — ${title.toUpperCase()}*`,
+        `*Director:* ${director}`,
+        `*Year:* ${year}`,
+        `*Genre:* ${genre}`,
         "",
         desc,
       ].join("\n");
@@ -451,8 +451,8 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
     chatId,
     {
       text: [
-        `🎬 *MOVIE: ${query}*`,
-        "• *Status:* اس نام کی مووی کلپ فی الحال دستیاب نہیں ہو سکی، براہِ کرم دوسرا نام آزمائیں۔",
+        `*MOVIE: ${query}*`,
+        "*Status:* No movie clip or preview found for this query. Try another title.",
       ].join("\n"),
     },
     { quoted: msg }
@@ -603,7 +603,7 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
   if (!dl || !dl.buffer || dl.buffer.length < 32) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ کسی ویڈیو، تصویر، اسٹیکر یا وائس کا ریپلائی کر کے `.vs` لکھیں (30 سیکنڈ تک)۔" },
+      { text: "Reply to a video, image, sticker, or audio with `.vs` (up to 30s)." },
       { quoted: msg }
     );
     return true;
@@ -656,7 +656,7 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
       } else {
         await sock.sendMessage(
           chatId,
-          { text: "❌ اس تصویر کا اسٹیکر تیار نہیں ہو سکا۔" },
+          { text: "Failed to create sticker from this image." },
           { quoted: msg }
         );
       }
@@ -701,7 +701,7 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
       if (!sent) {
         await sock.sendMessage(
           chatId,
-          { text: "❌ اس ویڈیو سے ساؤنڈ اسٹیکر یا 30 سیکنڈ کی آڈیو تیار نہیں ہو سکی۔" },
+          { text: "Failed to build sound sticker or 30s audio from this video." },
           { quoted: msg }
         );
       }
@@ -726,7 +726,7 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
       } else {
         await sock.sendMessage(
           chatId,
-          { text: "❌ یہ آڈیو 30 سیکنڈ تک درست فارمیٹ میں کنورٹ نہیں ہو سکی۔" },
+          { text: "Failed to convert audio up to 30 seconds." },
           { quoted: msg }
         );
       }
@@ -742,7 +742,7 @@ async function sendLoveVoice(sock, chatId, msg) {
 }
 
 async function sendMenuMediaBundle() {
-  // مینیو کے ساتھ صرف سیٹ کردہ مینیو آڈیو ہی بھیجی جائے گی، اضافی وائس/ویڈیو نہیں۔
+  // Single-voice menu mode enabled: extra menu media bundle is disabled.
   return true;
 }
 
@@ -757,13 +757,13 @@ async function simulatedHackScan(sock, chatId, msg, rawArgs = "", quotedMsg = nu
   const mentions = targetJid ? [targetJid] : [];
 
   const tickerLines = [
-    "▶ [SYSTEM_CORE] Initializing matrix link...",
-    "▶ [PORTS_SCAN] Checking TCP/UDP 22, 80, 443, 8080...",
-    "▶ [FIREWALL_SIM] Injecting virtual handshake packet...",
-    "▶ [PACKET_STREAM] 01010110 11001010 00111010 10100101...",
-    "▶ [CACHE_DUMP] Reading simulated memory blocks...",
-    "▶ [ROOT_SHELL] Granting virtual prank shell...",
-    "▶ [LOGS_WIPE] Scrubbing simulated trace logs...",
+    ">> [SYSTEM_CORE] Initializing matrix link...",
+    ">> [PORTS_SCAN] Checking TCP/UDP 22, 80, 443, 8080...",
+    ">> [FIREWALL_SIM] Injecting virtual handshake packet...",
+    ">> [PACKET_STREAM] 01010110 11001010 00111010 10100101...",
+    ">> [CACHE_DUMP] Reading simulated memory blocks...",
+    ">> [ROOT_SHELL] Granting virtual prank shell...",
+    ">> [LOGS_WIPE] Scrubbing simulated trace logs...",
   ];
 
   const steps = [];
@@ -772,7 +772,7 @@ async function simulatedHackScan(sock, chatId, msg, rawArgs = "", quotedMsg = nu
   for (let idx = 0; idx < pcts.length; idx += 1) {
     const pct = pcts[idx];
     const filled = Math.round(pct / 10);
-    const bar = "█".repeat(filled) + "░".repeat(10 - filled);
+    const bar = "#".repeat(filled) + "-".repeat(10 - filled);
     const scrollTape = tickerLines
       .slice(0, idx + 1)
       .slice(-4)
@@ -780,29 +780,29 @@ async function simulatedHackScan(sock, chatId, msg, rawArgs = "", quotedMsg = nu
 
     steps.push(
       [
-        "☠️ *SHAHZAD ZAKHMI HEAVY TERMINAL v9.9* ☠️",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
-        `🎯 *Target:* ${targetLabel}`,
-        `📊 *Progress:* \`[${bar}] ${pct}%\``,
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+        "*SHAHZAD ZAKHMI HEAVY TERMINAL v9.9*",
+        "----------------------------------------",
+        `*Target:* ${targetLabel}`,
+        `*Progress:* \`[${bar}] ${pct}%\``,
+        "----------------------------------------",
         "```",
         scrollTape,
         "```",
-        "⚠️ _(Simulated Fun Prank — No real access)_",
+        "_(Simulated Fun Prank — No real access)_",
       ].join("\n")
     );
   }
 
   steps.push(
     [
-      "👾 *HEAVY PRANK SCAN COMPLETE* 👾",
-      "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
-      `• *Target:* ${targetLabel}`,
-      "• *Status:* `[██████████] 100% — PRANK DONE`",
-      "• *Virtual IP:* `127.0.0.77 (Simulated)`",
-      "• *Audio:* Dispatching final prank voice...",
+      "*HEAVY PRANK SCAN COMPLETE*",
+      "----------------------------------------",
+      `*Target:* ${targetLabel}`,
+      "*Status:* `[##########] 100% — PRANK DONE`",
+      "*Virtual IP:* `127.0.0.77 (Simulated)`",
+      "*Audio:* Dispatching final prank voice...",
       "",
-      "⚠️ _Note: Yeh sirf ek fun prank simulation hai, kisi ka real data ya account access nahi kiya gaya._",
+      "_Note: This is a simulated prank for fun only; no real data or account was accessed._",
     ].join("\n")
   );
 
