@@ -410,24 +410,24 @@ const SMART_COMMAND_REACTIONS = {
   users: "👥",
 };
 
+function getCommandEmoji(cmd = "") {
+  const clean = String(cmd || "").toLowerCase().replace(/^\.+/, "").trim();
+  if (SMART_COMMAND_REACTIONS[clean]) return SMART_COMMAND_REACTIONS[clean];
+  if (/stick|vs|webp|img|dp/.test(clean)) return "🎨";
+  if (/vv|view|vo/.test(clean)) return "👁️";
+  if (/play|song|music|mp3|audio|tts/.test(clean)) return "🎵";
+  if (/movie|film|video|yt|tt|ig/.test(clean)) return "🎬";
+  if (/tag|warn|kick|ban|lock|link|admin|group|wel|bye/.test(clean)) return "🛡️";
+  if (/menu|help|cmd|info|ping|alive|time|run/.test(clean)) return "📜";
+  return "⚡";
+}
+
 function getReactionForCommand(cmdName = "", rawCmdName = "") {
   const cleanMain = String(cmdName || "").toLowerCase().replace(/^\.+/, "").trim();
   const cleanRaw = String(rawCmdName || "").toLowerCase().replace(/^\.+/, "").trim();
-
-  if (cleanRaw && SMART_COMMAND_REACTIONS[cleanRaw]) {
-    return SMART_COMMAND_REACTIONS[cleanRaw];
-  }
-  if (cleanMain && SMART_COMMAND_REACTIONS[cleanMain]) {
-    return SMART_COMMAND_REACTIONS[cleanMain];
-  }
-
-  if (/stick|vs|webp/.test(cleanMain)) return "🎨";
-  if (/vv|view|vo/.test(cleanMain)) return "👁️";
-  if (/play|song|music|mp3|audio|tts/.test(cleanMain)) return "🎵";
-  if (/movie|film|video|yt|tt|ig/.test(cleanMain)) return "🎬";
-  if (/tag|warn|kick|ban|lock|link|admin|group/.test(cleanMain)) return "🛡️";
-  if (/menu|help|cmd|info|ping|alive|stat/.test(cleanMain)) return "📜";
-  return "⚡";
+  if (cleanRaw && SMART_COMMAND_REACTIONS[cleanRaw]) return SMART_COMMAND_REACTIONS[cleanRaw];
+  if (cleanMain && SMART_COMMAND_REACTIONS[cleanMain]) return SMART_COMMAND_REACTIONS[cleanMain];
+  return getCommandEmoji(cleanMain || cleanRaw);
 }
 
 async function reactToCommandMessage(sock, chatId, msg, parsedCmd) {
@@ -631,154 +631,61 @@ function buildCleanMenuCardText(state) {
   const prefixVal = state?.prefix || ".";
   const uptimeStr = formatUptimeReadable(Date.now() - startTime);
 
-  const rawNames = [
-    ...(Array.isArray(ALL_100_COMMANDS)
-      ? ALL_100_COMMANDS.map((c) => String(c?.name || c?.cmd || c || "").trim())
-      : []),
-    "alive",
-    "allcmds",
-    "antilink",
-    "calc",
-    "coin",
-    "compliment",
-    "countdown",
-    "define",
-    "delete",
-    "demote",
-    "dice",
-    "dp",
-    "fact",
-    "flip",
-    "gdesc",
-    "gname",
-    "goodbye",
-    "hack",
-    "hidetag",
-    "info",
-    "invite",
-    "iq",
-    "jid",
-    "joke",
-    "length",
-    "lock",
-    "love",
-    "lower",
-    "me",
-    "menu",
-    "mode",
-    "motivate",
-    "movie",
-    "mp3",
-    "off",
-    "on",
-    "owner",
-    "pair",
-    "password",
-    "pick",
-    "ping",
-    "play",
-    "poll",
-    "promote",
-    "purgewarns",
-    "quote",
-    "rate",
-    "report",
-    "resetwarn",
-    "reverse",
-    "roast",
-    "roll",
-    "rps",
-    "rules",
-    "runtime",
-    "say",
-    "shayari",
-    "ship",
-    "short",
-    "song",
-    "sticker",
-    "tagadmin",
-    "tagall",
-    "time",
-    "toimg",
-    "unlock",
-    "upper",
-    "vibe",
-    "viewone",
-    "vs",
-    "vv",
-    "warn",
-    "warns",
-    "welcome",
-  ];
+  const baseCmds = Array.isArray(ALL_100_COMMANDS)
+    ? ALL_100_COMMANDS.map((c) => String(c?.name || c?.cmd || c || "").trim())
+    : [];
 
-  const uniqueSorted = Array.from(
+  const existingCmds = Array.from(
     new Set(
-      rawNames
+      [...baseCmds, ...Array.from(PRIORITY_HANDLED_COMMANDS)]
         .map((n) => n.replace(/^\.+/, "").toLowerCase().trim())
         .filter((n) => /^[a-z0-9]+$/i.test(n))
     )
   ).sort((a, b) => a.localeCompare(b));
 
-  const grouped = new Map();
-  for (const cmd of uniqueSorted) {
-    const ch = /^[a-z]/i.test(cmd[0]) ? cmd[0].toUpperCase() : "#";
-    if (!grouped.has(ch)) grouped.set(ch, []);
-    grouped.get(ch).push(`${prefixVal}${cmd}`);
-  }
-
-  const azLines = [];
-  for (const [letter, cmds] of Array.from(grouped.entries()).sort((a, b) =>
-    a[0].localeCompare(b[0])
-  )) {
-    azLines.push(`*[ ${letter} ]* ${cmds.join(", ")}`);
-  }
+  const commandLines = existingCmds.map((cmd) => {
+    const emoji = getCommandEmoji(cmd);
+    return `• *${prefixVal}${cmd}* ${emoji}`;
+  });
 
   return [
-    `╔════════════════════════════════╗`,
-    `       *${botTitle}*`,
-    `╚════════════════════════════════╝`,
+    `╔═══════════════════════════════╗`,
+    `    ✦ *${botTitle}* ✦`,
+    `╚═══════════════════════════════╝`,
     "",
-    "┌─ *SYSTEM STATUS*",
-    `│ • *Bot Name* : ${botTitle}`,
-    `│ • *Owner*    : ${ownerTitle}`,
-    `│ • *Commands* : ${uniqueSorted.length}`,
-    `│ • *Uptime*   : ${uptimeStr}`,
-    `│ • *Mode*     : ${modeVal}`,
-    `│ • *Prefix*   : ${prefixVal}`,
-    "└────────────────────────────────",
+    `╭─ *BOT STATUS* ───────────────`,
+    `│ 👑 *Owner*    : ${ownerTitle}`,
+    `│ ⚡ *Commands* : ${existingCmds.length}`,
+    `│ ⏱️ *Uptime*   : ${uptimeStr}`,
+    `│ 🌐 *Mode*     : ${modeVal}`,
+    `│ 🔣 *Prefix*   : ${prefixVal}`,
+    `╰──────────────────────────────`,
     "",
-    `*ALL COMMANDS (A - Z • ${uniqueSorted.length})*`,
-    "",
-    ...azLines,
+    `📜 *COMMANDS LIST (${existingCmds.length})*`,
+    `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+    ...commandLines,
+    `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+    `⚡ *Created by Shahzad Zakhmi* 👑`,
   ].join("\n");
 }
 
 function buildFullCommandsListText(state) {
   const prefixVal = state?.prefix || ".";
   const botTitle = (state?.botName || config.botName || "Shahzad Zakhmi 007").toUpperCase();
-  const listFromModule =
-    typeof buildMenuText === "function"
-      ? buildMenuText({
-          botName: botTitle,
-          ownerName: state?.ownerName || config.ownerName || "Shahzad MD",
-          prefix: prefixVal,
-          mode: getBotMode(),
-          uptime: formatUptimeReadable(Date.now() - startTime),
-        })
-      : "";
-
   const cmdArray = Array.isArray(ALL_100_COMMANDS) ? ALL_100_COMMANDS : [];
-  const allCmdsFormatted =
-    cmdArray.length > 0
-      ? cmdArray
-          .map((c, idx) => `${idx + 1}. ${prefixVal}${String(c.name || c.cmd || c)}`)
-          .join("\n")
-      : "";
+  const allCmdsFormatted = cmdArray
+    .map((c, idx) => {
+      const name = String(c?.name || c?.cmd || c || "").trim();
+      return `${idx + 1}. *${prefixVal}${name}* ${getCommandEmoji(name)}`;
+    })
+    .join("\n");
 
   return [
-    `*${botTitle} — ALL COMMANDS (${getMenuCommandCount()})*`,
+    `*${botTitle} — COMMANDS (${cmdArray.length})*`,
     "",
-    allCmdsFormatted || listFromModule,
+    allCmdsFormatted,
+    "",
+    `⚡ *Created by Shahzad Zakhmi* 👑`,
   ]
     .filter(Boolean)
     .join("\n");
