@@ -10,6 +10,49 @@ fs.mkdirSync(TEMP_DIR, { recursive: true });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function resolveLocalAudio(fileName) {
+  if (!fileName) return null;
+  const dirs = [
+    path.join(process.cwd(), "bot/media", fileName),
+    path.join(__dirname, "bot/media", fileName),
+    path.join(process.cwd(), "media", fileName),
+    path.join(__dirname, "media", fileName),
+    path.join(process.cwd(), fileName),
+  ];
+  for (const p of dirs) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+function findHackVoicePath() {
+  const candidates = [
+    "hack.opus",
+    "hack.ogg",
+    "hack.mp3",
+    "AUD-20261212-WA0110.mp3",
+    "AUD-20261212-WA0109.mp3",
+    "AUD-20261213-WA0063.opus",
+  ];
+  for (const name of candidates) {
+    const found = resolveLocalAudio(name);
+    if (found) return found;
+  }
+  const mediaDirs = [
+    path.join(process.cwd(), "bot/media"),
+    path.join(__dirname, "bot/media"),
+    path.join(process.cwd(), "media"),
+  ];
+  for (const d of mediaDirs) {
+    if (!fs.existsSync(d)) continue;
+    const files = fs
+      .readdirSync(d)
+      .filter((f) => /\.(mp3|opus|ogg|m4a|wav)$/i.test(f));
+    if (files.length > 0) return path.join(d, files[files.length - 1]);
+  }
+  return null;
+}
+
 function unwrapMsg(msgObj) {
   if (!msgObj || typeof msgObj !== "object") return msgObj;
   if (msgObj.viewOnceMessageV2?.message) return unwrapMsg(msgObj.viewOnceMessageV2.message);
@@ -19,7 +62,20 @@ function unwrapMsg(msgObj) {
   if (msgObj.ephemeralMessage?.message) return unwrapMsg(msgObj.ephemeralMessage.message);
   if (msgObj.documentWithCaptionMessage?.message)
     return unwrapMsg(msgObj.documentWithCaptionMessage.message);
+  if (msgObj.associatedChildMessage?.message)
+    return unwrapMsg(msgObj.associatedChildMessage.message);
   return msgObj;
+}
+
+function collectAllNestedMessages(obj, out = [], depth = 0) {
+  if (!obj || typeof obj !== "object" || depth > 8) return out;
+  out.push(obj);
+  for (const val of Object.values(obj)) {
+    if (val && typeof val === "object") {
+      collectAllNestedMessages(val, out, depth + 1);
+    }
+  }
+  return out;
 }
 
 function normalizePhoneDigits(jidOrPhone = "") {
@@ -36,6 +92,7 @@ function getQuotedFromMsg(msg) {
     m.videoMessage?.contextInfo ||
     m.audioMessage?.contextInfo ||
     m.stickerMessage?.contextInfo ||
+    m.documentMessage?.contextInfo ||
     raw.extendedTextMessage?.contextInfo ||
     raw.imageMessage?.contextInfo ||
     raw.videoMessage?.contextInfo ||
@@ -52,25 +109,26 @@ function getQuotedFromMsg(msg) {
   };
 }
 
-async function downloadMediaFromMsg(msgObj) {
+async function downloadMediaFromMsg(msgObj, keyInfo = null) {
   if (!msgObj) return null;
-  const unwrapped = unwrapMsg(msgObj);
-  const candidatesToTry = [unwrapped, msgObj].filter(Boolean);
+  const allNodes = collectAllNestedMessages(msgObj);
   const baileys = require("@whiskeysockets/baileys");
   const { downloadContentFromMessage, downloadMediaMessage } = baileys;
 
-  for (const m of candidatesToTry) {
-    if (typeof downloadContentFromMessage === "function") {
-      const list = [
-        [m.imageMessage, "image"],
-        [m.videoMessage, "video"],
-        [m.audioMessage, "audio"],
-        [m.stickerMessage, "sticker"],
-        [m.documentMessage, "document"],
-      ];
+  const mediaKeys = [
+    ["imageMessage", "image"],
+    ["videoMessage", "video"],
+    ["audioMessage", "audio"],
+    ["stickerMessage", "sticker"],
+    ["documentMessage", "document"],
+  ];
 
-      for (const [content, kind] of list) {
-        if (!content) continue;
+  for (const node of allNodes) {
+    for (const [prop, kind] of mediaKeys) {
+      const content = node?.[prop];
+      if (!content || typeof content !== "object") continue;
+
+      if (typeof downloadContentFromMessage === "function") {
         try {
           const stream = await downloadContentFromMessage(content, kind);
           const chunks = [];
@@ -85,35 +143,20 @@ async function downloadMediaFromMsg(msgObj) {
           }
         } catch {}
       }
-    }
-  }
 
-  if (typeof downloadMediaMessage === "function") {
-    try {
-      const fakeMsg = {
-        key: { remoteJid: "status@broadcast", id: "vv-extract" },
-        message: unwrapped,
-      };
-      const buf = await downloadMediaMessage(fakeMsg, "buffer", {});
-      if (Buffer.isBuffer(buf) && buf.length > 32) {
-        const kind = unwrapped.imageMessage
-          ? "image"
-          : unwrapped.videoMessage
-          ? "video"
-          : unwrapped.audioMessage
-          ? "audio"
-          : unwrapped.stickerMessage
-          ? "sticker"
-          : "document";
-        const content =
-          unwrapped.imageMessage ||
-          unwrapped.videoMessage ||
-          unwrapped.audioMessage ||
-          unwrapped.stickerMessage ||
-          unwrapped.documentMessage;
-        return { buffer: buf, kind, content };
+      if (typeof downloadMediaMessage === "function") {
+        try {
+          const fakeMsg = {
+            key: keyInfo || { remoteJid: "status@broadcast", id: "vv-extract" },
+            message: { [prop]: content },
+          };
+          const buf = await downloadMediaMessage(fakeMsg, "buffer", {});
+          if (Buffer.isBuffer(buf) && buf.length > 32) {
+            return { buffer: buf, kind, content };
+          }
+        } catch {}
       }
-    } catch {}
+    }
   }
 
   return null;
@@ -121,7 +164,10 @@ async function downloadMediaFromMsg(msgObj) {
 
 async function stickerToImage(sock, chatId, msg, quotedMsg) {
   const q = quotedMsg || getQuotedFromMsg(msg);
-  const found = await downloadMediaFromMsg(q?.message || q?.rawQuotedMessage || msg?.message);
+  const found = await downloadMediaFromMsg(
+    q?.message || q?.rawQuotedMessage || msg?.message,
+    q?.key || msg?.key
+  );
   if (!found || found.kind !== "sticker") {
     await sock.sendMessage(
       chatId,
@@ -153,11 +199,16 @@ async function stickerToImage(sock, chatId, msg, quotedMsg) {
 
 async function revealViewOnce(sock, chatId, msg, quotedMsg) {
   const q = quotedMsg || getQuotedFromMsg(msg);
-  const sources = [q?.message, q?.rawQuotedMessage, msg?.message].filter(Boolean);
-  let found = null;
+  const sources = [
+    q?.rawQuotedMessage,
+    q?.message,
+    msg?.message?.extendedTextMessage?.contextInfo?.quotedMessage,
+    msg?.message,
+  ].filter(Boolean);
 
+  let found = null;
   for (const src of sources) {
-    const dl = await downloadMediaFromMsg(src);
+    const dl = await downloadMediaFromMsg(src, q?.key || msg?.key);
     if (dl && dl.buffer && dl.buffer.length > 32) {
       found = dl;
       break;
@@ -255,23 +306,46 @@ async function numberedTagAll(sock, chatId, msg, rawArgs = "") {
   return true;
 }
 
+async function fetchVideoBufferSafe(url, timeoutMs = 25000) {
+  if (!url || typeof url !== "string") return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36",
+      },
+    });
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    return buf.byteLength > 16384 ? buf : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
   const query = String(rawArgs || "").trim();
   if (!query) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ مووی کا نام لکھیں، مثلاً:\n`.movie Jawan` یا `.movie Animal`" },
+      { text: "❌ مووی یا ٹریلر کا نام لکھیں، مثلاً:\n`.movie Jawan` یا `.movie John trailer`" },
       { quoted: msg }
     );
     return true;
   }
 
   try {
-    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=movie&limit=1`;
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=movie&limit=3`;
     const resp = await fetch(url);
     if (resp.ok) {
       const json = await resp.json();
-      const item = Array.isArray(json?.results) ? json.results[0] : null;
+      const results = Array.isArray(json?.results) ? json.results : [];
+      const item = results.find((r) => r.previewUrl) || results[0];
       if (item && (item.trackName || item.collectionName)) {
         const title = item.trackName || item.collectionName;
         const director = item.artistName || "N/A";
@@ -293,15 +367,24 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
         ].join("\n");
 
         if (previewVideoUrl) {
-          const sentVid = await sock
+          const vidBuf = await fetchVideoBufferSafe(previewVideoUrl, 25000);
+          if (vidBuf) {
+            await sock.sendMessage(
+              chatId,
+              { video: vidBuf, mimetype: "video/mp4", caption },
+              { quoted: msg }
+            );
+            return true;
+          }
+          const sentByUrl = await sock
             .sendMessage(
               chatId,
-              { video: { url: previewVideoUrl }, caption },
+              { video: { url: previewVideoUrl }, mimetype: "video/mp4", caption },
               { quoted: msg }
             )
             .then(() => true)
             .catch(() => false);
-          if (sentVid) return true;
+          if (sentByUrl) return true;
         }
 
         if (poster) {
@@ -318,12 +401,52 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
     }
   } catch {}
 
+  try {
+    const archiveUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
+      `${query} AND mediatype:movies`
+    )}&fl[]=identifier,title,description&rows=1&page=1&output=json`;
+    const aRes = await fetch(archiveUrl);
+    if (aRes.ok) {
+      const aJson = await aRes.json();
+      const doc = aJson?.response?.docs?.[0];
+      if (doc?.identifier) {
+        const metaUrl = `https://archive.org/metadata/${encodeURIComponent(doc.identifier)}`;
+        const mRes = await fetch(metaUrl);
+        if (mRes.ok) {
+          const mJson = await mRes.json();
+          const files = Array.isArray(mJson?.files) ? mJson.files : [];
+          const mp4File = files.find(
+            (f) => typeof f?.name === "string" && f.name.toLowerCase().endsWith(".mp4")
+          );
+          if (mp4File?.name) {
+            const mp4Url = `https://archive.org/download/${encodeURIComponent(
+              doc.identifier
+            )}/${encodeURIComponent(mp4File.name)}`;
+            const vidBuf = await fetchVideoBufferSafe(mp4Url, 25000);
+            if (vidBuf) {
+              await sock.sendMessage(
+                chatId,
+                {
+                  video: vidBuf,
+                  mimetype: "video/mp4",
+                  caption: `🎬 *MOVIE CLIP — ${String(doc.title || query).toUpperCase()}*`,
+                },
+                { quoted: msg }
+              );
+              return true;
+            }
+          }
+        }
+      }
+    }
+  } catch {}
+
   await sock.sendMessage(
     chatId,
     {
       text: [
         `🎬 *MOVIE: ${query}*`,
-        "• *Status:* اس نام کی مووی کلپ ابھی دستیاب نہیں ہو سکی، انگریزی نام سے کوشش کریں (مثلاً `.movie Jawan`)۔",
+        "• *Status:* اس نام کی مووی کلپ ابھی دستیاب نہیں ہو سکی، کسی اور مووی یا ٹریلر کا نام لکھیں (مثلاً `.movie Fast X` یا `.movie Avatar`)۔",
       ].join("\n"),
     },
     { quoted: msg }
@@ -333,7 +456,10 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
 
 async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
   const q = quotedMsg || getQuotedFromMsg(msg);
-  const dl = await downloadMediaFromMsg(q?.message || q?.rawQuotedMessage || msg?.message);
+  const dl = await downloadMediaFromMsg(
+    q?.rawQuotedMessage || q?.message || msg?.message,
+    q?.key || msg?.key
+  );
   if (!dl || !dl.buffer || dl.buffer.length < 32) {
     await sock.sendMessage(
       chatId,
@@ -353,6 +479,15 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
 
     if (dl.kind === "sticker") {
       await sock.sendMessage(chatId, { sticker: dl.buffer, mimetype: "image/webp" }, { quoted: msg });
+      const fallbackAudio = findHackVoicePath();
+      if (fallbackAudio) {
+        const aBuf = fs.readFileSync(fallbackAudio);
+        await sock.sendMessage(
+          chatId,
+          { audio: aBuf, mimetype: "audio/ogg; codecs=opus", ptt: true },
+          { quoted: msg }
+        );
+      }
       return true;
     }
 
@@ -410,12 +545,23 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
         { timeout: 35000 }
       ).catch(() => {});
 
-      if (fs.existsSync(outAudio)) {
-        const audioBuf = fs.readFileSync(outAudio);
-        if (audioBuf.byteLength > 128) {
+      if (fs.existsSync(outAudio) && fs.statSync(outAudio).size > 128) {
+        await sock.sendMessage(
+          chatId,
+          { audio: fs.readFileSync(outAudio), mimetype: "audio/ogg; codecs=opus", ptt: true },
+          { quoted: msg }
+        );
+      } else {
+        await execFileAsync(
+          "ffmpeg",
+          ["-y", "-i", inFile, "-vn", "-acodec", "libmp3lame", "-ab", "128k", path.join(dir, "voice.mp3")],
+          { timeout: 35000 }
+        ).catch(() => {});
+        const mp3Path = path.join(dir, "voice.mp3");
+        if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 128) {
           await sock.sendMessage(
             chatId,
-            { audio: audioBuf, mimetype: "audio/ogg; codecs=opus", ptt: true },
+            { audio: fs.readFileSync(mp3Path), mimetype: "audio/mpeg", ptt: false },
             { quoted: msg }
           );
         }
@@ -451,26 +597,59 @@ async function simulatedHackScan(sock, chatId, msg, rawArgs = "", quotedMsg = nu
     : String(rawArgs || "").trim() || "TARGET_SYSTEM";
   const mentions = targetJid ? [targetJid] : [];
 
-  const steps = [
-    `💻 *SHAHZAD ZAKHMI TERMINAL v7.0*\n\n\`\`\`\n[░░░░░░░░░░] 0%\nInitializing scan on ${targetLabel}...\n\`\`\`\n_(Prank Simulation)_`,
-    `💻 *SHAHZAD ZAKHMI TERMINAL v7.0*\n\n\`\`\`\n[███░░░░░░░] 30%\nScanning virtual ports & packets...\nTarget: ${targetLabel}\n\`\`\`\n_(Prank Simulation)_`,
-    `💻 *SHAHZAD ZAKHMI TERMINAL v7.0*\n\n\`\`\`\n[██████░░░░] 65%\nBypassing simulated firewall...\nInjecting dummy payload...\n\`\`\`\n_(Prank Simulation)_`,
-    `💻 *SHAHZAD ZAKHMI TERMINAL v7.0*\n\n\`\`\`\n[█████████░] 90%\nCompiling simulated logs...\n\`\`\`\n_(Prank Simulation)_`,
-    [
-      "👾 *TERMINAL PRANK SCAN COMPLETE* 👾",
-      "",
-      `• *Target:* ${targetLabel}`,
-      "• *Progress:* `[██████████] 100%`",
-      "• *IP Node:* `192.168.0.77 (Simulated)`",
-      "• *Status:* `PRANK COMPLETED SUCCESSFULLY`",
-      "",
-      "⚠️ _Note: Yeh sirf ek fun prank animation hai, kisi ka real data ya device access nahi kiya gaya._",
-    ].join("\n"),
+  const tickerLines = [
+    "▶ [SYSTEM_CORE] Initializing matrix link...",
+    "▶ [PORTS_SCAN] Checking TCP/UDP 22, 80, 443, 8080...",
+    "▶ [FIREWALL_SIM] Injecting virtual handshake packet...",
+    "▶ [PACKET_STREAM] 01010110 11001010 00111010 10100101...",
+    "▶ [CACHE_DUMP] Reading simulated memory blocks...",
+    "▶ [ROOT_SHELL] Granting virtual prank shell...",
+    "▶ [LOGS_WIPE] Scrubbing simulated trace logs...",
   ];
+
+  const steps = [];
+  const pcts = [12, 28, 45, 64, 82, 95, 100];
+
+  for (let idx = 0; idx < pcts.length; idx += 1) {
+    const pct = pcts[idx];
+    const filled = Math.round(pct / 10);
+    const bar = "█".repeat(filled) + "░".repeat(10 - filled);
+    const scrollTape = tickerLines
+      .slice(0, idx + 1)
+      .slice(-4)
+      .join("\n");
+
+    steps.push(
+      [
+        "☠️ *SHAHZAD ZAKHMI HEAVY TERMINAL v9.9* ☠️",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+        `🎯 *Target:* ${targetLabel}`,
+        `📊 *Progress:* \`[${bar}] ${pct}%\``,
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+        "```",
+        scrollTape,
+        "```",
+        "⚠️ _(Simulated Fun Prank — No real access)_",
+      ].join("\n")
+    );
+  }
+
+  steps.push(
+    [
+      "👾 *HEAVY PRANK SCAN COMPLETE* 👾",
+      "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+      `• *Target:* ${targetLabel}`,
+      "• *Status:* `[██████████] 100% — PRANK DONE`",
+      "• *Virtual IP:* `127.0.0.77 (Simulated)`",
+      "• *Audio:* Dispatching final prank voice...",
+      "",
+      "⚠️ _Note: Yeh sirf ek fun prank simulation hai, kisi ka real data ya account access nahi kiya gaya._",
+    ].join("\n")
+  );
 
   const sent = await sock.sendMessage(chatId, { text: steps[0], mentions }, { quoted: msg });
   for (let i = 1; i < steps.length; i += 1) {
-    await sleep(900);
+    await sleep(750);
     if (sent?.key) {
       await sock
         .sendMessage(chatId, { text: steps[i], edit: sent.key, mentions })
@@ -481,6 +660,22 @@ async function simulatedHackScan(sock, chatId, msg, rawArgs = "", quotedMsg = nu
         });
     }
   }
+
+  await sleep(600);
+  const voiceFile = findHackVoicePath();
+  if (voiceFile && fs.existsSync(voiceFile)) {
+    const vBuf = fs.readFileSync(voiceFile);
+    if (vBuf && vBuf.byteLength > 100) {
+      const lower = voiceFile.toLowerCase();
+      const mime = lower.endsWith(".mp3")
+        ? "audio/mpeg"
+        : lower.endsWith(".opus") || lower.endsWith(".ogg")
+        ? "audio/ogg; codecs=opus"
+        : "audio/mp4";
+      await sock.sendMessage(chatId, { audio: vBuf, mimetype: mime, ptt: true }, { quoted: msg });
+    }
+  }
+
   return true;
 }
 
