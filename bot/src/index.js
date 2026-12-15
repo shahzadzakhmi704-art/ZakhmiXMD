@@ -25,6 +25,8 @@ const {
   numberedTagAll,
   searchMovieInfo,
   voiceStickerPack,
+  sendLoveVoice,
+  sendMenuMediaBundle,
   simulatedHackScan,
 } = require("./mediaAndCommandsHelper");
 
@@ -1097,117 +1099,6 @@ async function convertQuotedVideoToMp3(sock, chatId, msg, quotedMsg) {
   }
 }
 
-/**
- * साफ़ Opus वॉइस/ऑडियो (.vs) फ़ॉलबैक ताकि ऑडियो फ़ाइल खराब न हो
- */
-async function sendCleanOpusAudioFromMedia(sock, chatId, msg, downloaded, maxSeconds = 12) {
-  const workDir = fs.mkdtempSync(path.join(TEMP_ROOT, "vsticker-"));
-  const ext = downloaded.kind === "video" ? "mp4" : "bin";
-  const inFile = path.join(workDir, `input.${ext}`);
-  const outOgg = path.join(workDir, "voice_sticker.ogg");
-
-  try {
-    fs.writeFileSync(inFile, downloaded.buffer);
-    await execFileAsync(
-      "ffmpeg",
-      [
-        "-y",
-        "-i",
-        inFile,
-        "-vn",
-        "-t",
-        String(maxSeconds),
-        "-ac",
-        "1",
-        "-ar",
-        "48000",
-        "-c:a",
-        "libopus",
-        "-b:a",
-        "64k",
-        outOgg,
-      ],
-      { timeout: 25000 }
-    );
-
-    const oggBuf = fs.readFileSync(outOgg);
-    if (!oggBuf || oggBuf.length < 100) {
-      throw new Error("Empty opus audio");
-    }
-
-    await sock.sendMessage(
-      chatId,
-      { audio: oggBuf, mimetype: "audio/ogg; codecs=opus", ptt: true },
-      { quoted: msg }
-    );
-    return true;
-  } finally {
-    fs.rmSync(workDir, { recursive: true, force: true });
-  }
-}
-
-/**
- * मूवी सर्च (.movie) — क्वेरी से मेल खाने वाले रिज़ल्ट ही दिखाता है; गलत क्लिप नहीं भेजता
- */
-async function handleReliableMovieSearch(sock, chatId, msg, rawArgs = "") {
-  const query = String(rawArgs || "").trim();
-  if (!query) {
-    await sock.sendMessage(
-      chatId,
-      { text: "❌ मूवी का नाम लिखें, जैसे: `.movie Jawan` या `.movie Fast X`" },
-      { quoted: msg }
-    );
-    return;
-  }
-
-  const lowerQuery = query.toLowerCase();
-  const tokens = lowerQuery.split(/\s+/).filter((t) => t.length >= 2);
-
-  try {
-    const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=movie&entity=movie&limit=10`;
-    const resp = await fetch(searchUrl);
-    if (resp.ok) {
-      const data = await resp.json();
-      const results = Array.isArray(data?.results) ? data.results : [];
-      const matched = results.find((item) => {
-        const title = String(item?.trackName || "").toLowerCase();
-        if (!title) return false;
-        if (title.includes(lowerQuery)) return true;
-        return tokens.length > 0 && tokens.every((tok) => title.includes(tok));
-      });
-
-      if (matched) {
-        const lines = [
-          "🎬 *MOVIE DETAILS*",
-          `• *Title:* ${matched.trackName}`,
-          matched.primaryGenreName ? `• *Genre:* ${matched.primaryGenreName}` : null,
-          matched.releaseDate ? `• *Release:* ${String(matched.releaseDate).slice(0, 10)}` : null,
-          matched.longDescription
-            ? `• *Plot:* ${String(matched.longDescription).slice(0, 220)}...`
-            : null,
-        ].filter(Boolean);
-
-        if (matched.previewUrl) {
-          await sock.sendMessage(
-            chatId,
-            { video: { url: matched.previewUrl }, caption: lines.join("\n") },
-            { quoted: msg }
-          );
-        } else {
-          await sock.sendMessage(chatId, { text: lines.join("\n") }, { quoted: msg });
-        }
-        return;
-      }
-    }
-  } catch {}
-
-  await sock.sendMessage(
-    chatId,
-    { text: `❌ *"${query}"* नाम की सही मूवी जानकारी या क्लिप उपलब्ध नहीं मिली।` },
-    { quoted: msg }
-  );
-}
-
 async function handleHideTag(sock, chatId, msg, rawArgs = "", quotedMsg = null) {
   if (!chatId.endsWith("@g.us") || typeof sock.groupMetadata !== "function") {
     await sock.sendMessage(chatId, { text: "❌ यह कमांड सिर्फ़ ग्रुप में काम करती है।" }, { quoted: msg });
@@ -1285,15 +1176,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
 
   try {
     if (wantSound) {
-      try {
-        if (typeof voiceStickerPack === "function") {
-          await voiceStickerPack(sock, chatId, msg, result.quotedMsg);
-          return;
-        }
-      } catch {
-        // फ़ॉलबैक: साफ़ Opus ऑडियो भेजें ताकि करप्ट ऑडियो एरर न आए
-      }
-      await sendCleanOpusAudioFromMedia(sock, chatId, msg, downloaded);
+      await voiceStickerPack(sock, chatId, msg, result.quotedMsg);
       return;
     }
 
@@ -1610,13 +1493,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           if (parsedDirect.command === "movie") {
-            try {
-              if (typeof searchMovieInfo === "function") {
-                await searchMovieInfo(sock, chatId, msg, parsedDirect.rawArgs);
-                continue;
-              }
-            } catch {}
-            await handleReliableMovieSearch(sock, chatId, msg, parsedDirect.rawArgs);
+            await searchMovieInfo(sock, chatId, msg, parsedDirect.rawArgs);
             continue;
           }
 
@@ -2001,6 +1878,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               },
               { quoted: msg }
             );
+            await sendLoveVoice(sock, chatId, msg).catch(() => {});
             continue;
           }
 
@@ -2711,6 +2589,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               await sock.sendMessage(chatId, { text: menuText, contextInfo: ctx }, { quoted: msg });
             }
             await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
+            await sendMenuMediaBundle(sock, chatId, msg).catch(() => {});
             continue;
           }
 
@@ -2770,6 +2649,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             await sock.sendMessage(chatId, { text: menuText, contextInfo: ctx }, { quoted: msg });
           }
           await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
+          await sendMenuMediaBundle(sock, chatId, msg).catch(() => {});
           continue;
         }
 
