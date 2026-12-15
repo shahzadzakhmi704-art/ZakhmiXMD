@@ -539,42 +539,66 @@ function buildCleanMenuCardText(state) {
   const ownerTitle = (state?.ownerName || config.ownerName || "Shahzad MD").toUpperCase();
   const modeVal = getBotMode().toLowerCase();
   const prefixVal = state?.prefix || ".";
+  const totalCmds = getMenuCommandCount();
   const uptimeStr = formatUptimeReadable(Date.now() - startTime);
   const channelUrl = getChannelUrl();
 
   return [
-    `*${botTitle}*`,
+    `╔════════════════════════════════╗`,
+    `       *${botTitle}*`,
+    `╚════════════════════════════════╝`,
     "",
-    "--------------- (( SYSTEM INFO )) ---------------",
-    `| *BOT NAME* : ${botTitle}`,
-    `| *OWNER*    : ${ownerTitle}`,
-    `| *UPTIME*   : ${uptimeStr}`,
-    `| *MODE*     : ${modeVal}`,
-    `| *PREFIX*   : ${prefixVal}`,
-    "-------------------------------------------------",
-    `Tap the button or send ${prefixVal}allcmds to view all commands.`,
-    `*CHANNEL* : ${channelUrl}`,
+    "┌─ *SYSTEM STATUS*",
+    `│ • *Bot Name* : ${botTitle}`,
+    `│ • *Owner*    : ${ownerTitle}`,
+    `│ • *Commands* : ${totalCmds}`,
+    `│ • *Uptime*   : ${uptimeStr}`,
+    `│ • *Mode*     : ${modeVal}`,
+    `│ • *Prefix*   : ${prefixVal}`,
+    "└────────────────────────────────",
+    "",
+    "┌─ *QUICK COMMANDS*",
+    `│ • ${prefixVal}allcmds — All ${totalCmds} Commands`,
+    `│ • ${prefixVal}vs      — Sound / Video Sticker`,
+    `│ • ${prefixVal}vv      — Open View Once`,
+    `│ • ${prefixVal}movie   — Movie Info`,
+    `│ • ${prefixVal}play    — Song / Audio`,
+    `│ • ${prefixVal}tagall  — Tag All Members`,
+    "└────────────────────────────────",
+    "",
+    `*Channel:* ${channelUrl}`,
   ].join("\n");
 }
 
 function buildFullCommandsListText(state) {
   const prefixVal = state?.prefix || ".";
   const botTitle = (state?.botName || config.botName || "Shahzad Zakhmi 007").toUpperCase();
+  const listFromModule =
+    typeof buildMenuText === "function"
+      ? buildMenuText({
+          botName: botTitle,
+          ownerName: state?.ownerName || config.ownerName || "Shahzad MD",
+          prefix: prefixVal,
+          mode: getBotMode(),
+          uptime: formatUptimeReadable(Date.now() - startTime),
+        })
+      : "";
+
+  const cmdArray = Array.isArray(ALL_100_COMMANDS) ? ALL_100_COMMANDS : [];
+  const allCmdsFormatted =
+    cmdArray.length > 0
+      ? cmdArray
+          .map((c, idx) => `${idx + 1}. ${prefixVal}${String(c.name || c.cmd || c)}`)
+          .join("\n")
+      : "";
+
   return [
-    `*${botTitle} — ALL COMMANDS*`,
+    `*${botTitle} — ALL COMMANDS (${getMenuCommandCount()})*`,
     "",
-    "*1. GENERAL & TEXT:*",
-    `${prefixVal}menu, ${prefixVal}owner, ${prefixVal}me, ${prefixVal}alive, ${prefixVal}ping, ${prefixVal}time, ${prefixVal}info, ${prefixVal}quote, ${prefixVal}say, ${prefixVal}calc, ${prefixVal}reverse, ${prefixVal}flip, ${prefixVal}upper, ${prefixVal}lower, ${prefixVal}len, ${prefixVal}countdown, ${prefixVal}del, ${prefixVal}dp, ${prefixVal}toimg, ${prefixVal}password, ${prefixVal}define, ${prefixVal}short`,
-    "",
-    "*2. GROUP MANAGEMENT:*",
-    `${prefixVal}tagall, ${prefixVal}hidetag, ${prefixVal}admins, ${prefixVal}tagadmin, ${prefixVal}warn, ${prefixVal}warns, ${prefixVal}resetwarn, ${prefixVal}purgewarns, ${prefixVal}promote, ${prefixVal}demote, ${prefixVal}gname, ${prefixVal}gdesc, ${prefixVal}invite, ${prefixVal}lock, ${prefixVal}unlock, ${prefixVal}welcome, ${prefixVal}goodbye, ${prefixVal}rules, ${prefixVal}report, ${prefixVal}afk, ${prefixVal}kick, ${prefixVal}on, ${prefixVal}off, ${prefixVal}antilink`,
-    "",
-    "*3. FUN & ENGAGEMENT:*",
-    `${prefixVal}dice, ${prefixVal}coin, ${prefixVal}roll, ${prefixVal}rps, ${prefixVal}8ball, ${prefixVal}poll, ${prefixVal}pick, ${prefixVal}ship, ${prefixVal}rate, ${prefixVal}fact, ${prefixVal}joke, ${prefixVal}motivate, ${prefixVal}compliment, ${prefixVal}roast, ${prefixVal}love, ${prefixVal}iq, ${prefixVal}vibe, ${prefixVal}shayari`,
-    "",
-    "*4. MEDIA, MOVIES & SYSTEM:*",
-    `${prefixVal}s, ${prefixVal}vs, ${prefixVal}as, ${prefixVal}mp3, ${prefixVal}vv, ${prefixVal}play, ${prefixVal}song, ${prefixVal}movie, ${prefixVal}mode, ${prefixVal}hack, ${prefixVal}pair`,
-  ].join("\n");
+    allCmdsFormatted || listFromModule,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 function resolveMediaFilePath(fileName) {
@@ -614,8 +638,10 @@ function buildForwardedChannelContext() {
 function parseCommand(rawText, prefix = store.getState().prefix || ".") {
   if (!rawText || typeof rawText !== "string") return null;
   const trimmed = rawText.trim();
-  if (!trimmed.startsWith(prefix)) return null;
-  const body = trimmed.slice(prefix.length).trim();
+  const lowerTrimmed = trimmed.toLowerCase();
+  const lowerPrefix = String(prefix || ".").toLowerCase();
+  if (!lowerTrimmed.startsWith(lowerPrefix)) return null;
+  const body = trimmed.slice(lowerPrefix.length).trim();
   if (!body) return null;
   const parts = body.split(/\s+/);
   const rawCmd = parts[0].toLowerCase();
@@ -659,24 +685,25 @@ function extractQuotedText(quotedMsgObj) {
 }
 
 function hasViewOnceFlag(msgObj) {
-  const all = [
-    msgObj,
-    msgObj?.ephemeralMessage?.message,
-    msgObj?.viewOnceMessage?.message,
-    msgObj?.viewOnceMessageV2?.message,
-    msgObj?.viewOnceMessageV2Extension?.message,
-  ].filter(Boolean);
-
-  for (const node of all) {
+  if (!msgObj || typeof msgObj !== "object") return false;
+  const stack = [msgObj];
+  let guard = 0;
+  while (stack.length > 0 && guard < 80) {
+    guard += 1;
+    const cur = stack.pop();
+    if (!cur || typeof cur !== "object") continue;
     if (
-      node?.viewOnceMessage ||
-      node?.viewOnceMessageV2 ||
-      node?.viewOnceMessageV2Extension ||
-      node?.imageMessage?.viewOnce ||
-      node?.videoMessage?.viewOnce ||
-      node?.audioMessage?.viewOnce
+      cur.viewOnceMessage ||
+      cur.viewOnceMessageV2 ||
+      cur.viewOnceMessageV2Extension ||
+      cur.imageMessage?.viewOnce ||
+      cur.videoMessage?.viewOnce ||
+      cur.audioMessage?.viewOnce
     ) {
       return true;
+    }
+    for (const v of Object.values(cur)) {
+      if (v && typeof v === "object") stack.push(v);
     }
   }
   return false;
@@ -687,33 +714,10 @@ function extractTextAndMedia(msg) {
   if (!rawM) return { text: "", hasMedia: false, mediaType: null, quotedMsg: null, mentionedJids: [] };
   const m = unwrapMsg(rawM);
 
-  const contextInfo =
-    m.extendedTextMessage?.contextInfo ||
-    m.imageMessage?.contextInfo ||
-    m.videoMessage?.contextInfo ||
-    m.audioMessage?.contextInfo ||
-    m.stickerMessage?.contextInfo ||
-    m.buttonsResponseMessage?.contextInfo ||
-    m.interactiveResponseMessage?.contextInfo ||
-    rawM.extendedTextMessage?.contextInfo ||
-    rawM.imageMessage?.contextInfo ||
-    rawM.videoMessage?.contextInfo ||
-    null;
-
-  const mentionedJids = Array.isArray(contextInfo?.mentionedJid) ? contextInfo.mentionedJid : [];
-  const quotedRaw = contextInfo?.quotedMessage ? unwrapMsg(contextInfo.quotedMessage) : null;
-  const quotedMsg = quotedRaw
-    ? {
-        key: {
-          remoteJid: msg.key.remoteJid,
-          fromMe: false,
-          id: contextInfo.stanzaId,
-          participant: contextInfo.participant,
-        },
-        message: quotedRaw,
-        rawQuotedMessage: contextInfo.quotedMessage,
-      }
-    : null;
+  const quotedObj = getQuotedFromMsg(msg);
+  const mentionedJids = Array.isArray(m.extendedTextMessage?.contextInfo?.mentionedJid)
+    ? m.extendedTextMessage.contextInfo.mentionedJid
+    : [];
 
   const text =
     extractInteractiveText(msg) ||
@@ -739,7 +743,13 @@ function extractTextAndMedia(msg) {
     mediaType = "sticker";
   }
 
-  return { text: String(text || ""), hasMedia, mediaType, quotedMsg, mentionedJids };
+  return {
+    text: String(text || ""),
+    hasMedia,
+    mediaType,
+    quotedMsg: quotedObj,
+    mentionedJids,
+  };
 }
 
 function resolveTargetJid(quotedMsg, mentionedJids = [], rawArgs = "") {
@@ -998,7 +1008,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
   if (!downloaded || !downloaded.buffer?.length) {
     await sock.sendMessage(
       chatId,
-      { text: "Reply to a photo, video, or audio with `.s`, `.vs`, or `.as`." },
+      { text: "Reply to a photo, video, or audio with `.s` or `.vs`." },
       { quoted: msg }
     );
     return;
@@ -1064,7 +1074,7 @@ async function sendSingleMenuReply(sock, chatId, msg, state) {
 
   const buttonPayload = {
     text: menuText,
-    footer: `${state?.botName || "Shahzad Zakhmi 007"} • Tap to open commands`,
+    footer: `${state?.botName || "Shahzad Zakhmi 007"} • ${getMenuCommandCount()} Commands`,
     buttons: [
       {
         buttonId: `${prefixVal}allcmds`,
@@ -1089,7 +1099,7 @@ async function sendSingleMenuReply(sock, chatId, msg, state) {
         {
           image: { url: dpUrl },
           caption: menuText,
-          footer: `${state?.botName || "Shahzad Zakhmi 007"} • Send ${prefixVal}allcmds for commands`,
+          footer: `${state?.botName || "Shahzad Zakhmi 007"} • Send ${prefixVal}allcmds for all commands`,
           buttons: buttonPayload.buttons,
           headerType: 4,
           contextInfo: ctx,
