@@ -19,6 +19,7 @@ const { runNewFeaturesIfMatched } = require("./newFeatures");
 const { runExtraToolsIfMatched } = require("./extraTools");
 const {
   unwrapMsg,
+  getQuotedFromMsg,
   downloadMediaFromMsg,
   stickerToImage,
   revealViewOnce,
@@ -1040,17 +1041,15 @@ async function handlePlayOrSongCommand(sock, chatId, msg, rawArgs = "") {
 }
 
 async function convertQuotedVideoToMp3(sock, chatId, msg, quotedMsg) {
-  const candidates = [quotedMsg?.message, msg?.message].filter(Boolean);
+  const q = quotedMsg || getQuotedFromMsg(msg);
+  const candidates = [q?.rawQuotedMessage, q?.message, msg?.message].filter(Boolean);
   let vidDownloaded = null;
 
   for (const mObj of candidates) {
-    const unwrapped = unwrapMsg(mObj);
-    if (unwrapped?.videoMessage) {
-      const got = await downloadMediaFromMsg(unwrapped);
-      if (got && got.buffer && got.buffer.length > 100) {
-        vidDownloaded = got;
-        break;
-      }
+    const got = await downloadMediaFromMsg(mObj, q?.key || msg?.key);
+    if (got && got.kind === "video" && got.buffer && got.buffer.length > 100) {
+      vidDownloaded = got;
+      break;
     }
   }
 
@@ -1141,13 +1140,14 @@ function generateStrongPassword(len = 12) {
 }
 
 async function processMediaCommand(sock, chatId, msg, result) {
-  const candidates = [result.quotedMsg?.message, msg?.message].filter(Boolean);
+  const q = result.quotedMsg || getQuotedFromMsg(msg);
+  const candidates = [q?.rawQuotedMessage, q?.message, msg?.message].filter(Boolean);
   let downloaded = null;
   if (result.mediaBuffer && Buffer.isBuffer(result.mediaBuffer) && result.mediaBuffer.length > 20) {
     downloaded = { buffer: result.mediaBuffer, kind: result.mediaType || "image" };
   } else {
     for (const mObj of candidates) {
-      const got = await downloadMediaFromMsg(unwrapMsg(mObj));
+      const got = await downloadMediaFromMsg(mObj, q?.key || msg?.key);
       if (got && got.buffer && got.buffer.length > 20) {
         downloaded = got;
         break;
@@ -1176,7 +1176,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
 
   try {
     if (wantSound) {
-      await voiceStickerPack(sock, chatId, msg, result.quotedMsg);
+      await voiceStickerPack(sock, chatId, msg, q);
       return;
     }
 
@@ -2501,7 +2501,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           if (parsedDirect.command === "vv") {
-            await revealViewOnce(sock, chatId, msg, quotedMsg);
+            await revealViewOnce(sock, chatId, msg, quotedMsg || getQuotedFromMsg(msg));
             continue;
           }
 
@@ -2596,7 +2596,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           if (parsedDirect.command === "sticker" || parsedDirect.command === "vsticker") {
             await processMediaCommand(sock, chatId, msg, {
               tool: parsedDirect.command === "vsticker" ? "vs" : "s",
-              quotedMsg,
+              quotedMsg: quotedMsg || getQuotedFromMsg(msg),
               mediaType,
             });
             continue;
