@@ -450,49 +450,49 @@ const MENU_COMMAND_ENTRIES = [
 ];
 
 const FUN_FACTS = [
-  "شہد وہ واحد قدرتی غذا ہے جو کبھی خراب نہیں ہوتی۔",
-  "آکٹوپس کے تین دل اور نو دماغ ہوتے ہیں۔",
-  "ڈولفن سوتے وقت اپنا آدھا دماغ جاگتا رکھتی ہے۔",
-  "چاند ہر سال زمین سے تقریباً 3.8 سینٹی میٹر دور جا رہا ہے۔",
-  "کیلے ایک طرح سے بیریز (Berries) کی کیٹیگری میں آتے ہیں، جبکہ اسٹرابیری نہیں۔",
+  "शहद वह एकमात्र प्राकृतिक भोजन है जो कभी खराब नहीं होता।",
+  "ऑक्टोपस के तीन दिल और नौ दिमाग होते हैं।",
+  "डॉल्फिन सोते समय अपना आधा दिमाग जगा रखती है।",
+  "चाँद हर साल पृथ्वी से लगभग 3.8 सेंटीमीटर दूर जा रहा है।",
+  "केले एक तरह से बेरीज़ (Berries) की श्रेणी में आते हैं, जबकि स्ट्रॉबेरी नहीं।",
 ];
 
 const JOKES_LIST = [
-  "ٹیچر: اگر تمہارے پاس 10 روپے ہیں اور دوست 5 روپے مانگے تو کتنے بچیں گے؟ شاگرد: سر، 10 ہی بچیں گے، دوست کو کون دے رہا ہے! 😄",
-  "دوست: یار آج کل کیا چل رہا ہے؟ دوسرا دوست: بس پنکھا اور اے سی، باقی سب تو بند ہے۔ 😂",
-  "مریض: ڈاکٹر صاحب، بھولنے کی بیماری ہو گئی ہے۔ ڈاکٹر: کب سے؟ مریض: کیا کب سے؟ 😅",
+  "टीचर: अगर तुम्हारे पास 10 रुपये हैं और दोस्त 5 रुपये माँगे तो कितने बचेंगे? छात्र: सर, 10 ही बचेंगे, दोस्त को कौन दे रहा है! 😄",
+  "दोस्त: यार आजकल क्या चल रहा है? दूसरा दोस्त: बस पंखा और एसी, बाकी सब तो बंद है। 😂",
+  "मरीज़: डॉक्टर साहब, भूलने की बीमारी हो गई है। डॉक्टर: कब से? मरीज़: क्या कब से? 😅",
 ];
 
 const MOTIVATION_LIST = [
-  "محنت کبھی ضائع نہیں جاتی، آج کی چھوٹی کوشش کل کی بڑی کامیابی بنتی ہے۔ 🔥",
-  "ہر مشکل وقت سکھانے کے لیے آتا ہے، ہمت نہ ہاریں اور آگے بڑھتے رہیں۔ 💪",
-  "کامیاب لوگ الگ کام نہیں کرتے، وہ ہر کام کو زیادہ لگن اور تسلسل سے کرتے ہیں۔ ⭐",
+  "मेहनत कभी बेकार नहीं जाती, आज की छोटी कोशिश कल की बड़ी कामयाबी बनती है। 🔥",
+  "हर मुश्किल वक्त सिखाने के लिए आता है, हिम्मत न हारें और आगे बढ़ते रहें। 💪",
+  "कामयाब लोग अलग काम नहीं करते, वे हर काम को ज़्यादा लगन और निरंतरता से करते हैं। ⭐",
 ];
 
 const EIGHT_BALL_ANSWERS = [
-  "ہاں، بالکل یقینی ہے۔",
-  "ممکن ہے، وقت کے ساتھ واضح ہو جائے گا۔",
-  "ابھی نہیں کہا جا سکتا، بعد میں پوچھیں۔",
-  "اس کے امکانات بہت اچھے ہیں۔",
-  "فی الحال حالات اس کے حق میں نہیں ہیں۔",
+  "हाँ, बिल्कुल पक्का है।",
+  "संभव है, वक्त के साथ साफ़ हो जाएगा।",
+  "अभी नहीं कहा जा सकता, बाद में पूछें।",
+  "इसके पूरे आसार हैं।",
+  "फ़िलहाल हालात इसके पक्ष में नहीं हैं।",
 ];
 
 const COMPLIMENTS_LIST = [
-  "آپ کی بات کرنے کا انداز اور مثبت سوچ واقعی بہت زبردست ہے! 🌸",
-  "گروپ میں آپ کی موجودگی سے ماحول ہمیشہ پررونق رہتا ہے۔ ✨",
-  "آپ کا حوصلہ اور محنت قابلِ تعریف ہے۔ 🌟",
+  "आपके बात करने का अंदाज़ और सकारात्मक सोच वाकई बहुत बढ़िया है! 🌸",
+  "ग्रुप में आपकी मौजूदगी से माहौल हमेशा अच्छा रहता है। ✨",
+  "आपका हौसला और मेहनत काबिले-तारीफ़ है। 🌟",
 ];
 
 const ROASTS_LIST = [
-  "اتنا سمجھدار بننے کی کوشش نہ کرو، وائی فائی سگنل بھی کنفیوز ہو جاتا ہے! 🔥",
-  "آپ کے پاس آئیڈیاز تو بہت ہیں، بس عمل کرنے کا موڈ ہر بار اگلے ہفتے شفٹ ہو جاتا ہے! 😄",
-  "گروپ میں سب سے خاموش اور سب سے دلچسپ مکسچر آپ ہی ہو! 😎",
+  "इतना समझदार बनने की कोशिश मत करो, वाई-फ़ाई सिग्नल भी कन्फ्यूज़ हो जाता है! 🔥",
+  "आपके पास आइडिया तो बहुत हैं, बस अमल करने का मूड हर बार अगले हफ़्ते खिसक जाता है! 😄",
+  "ग्रुप में सबसे शांत और सबसे दिलचस्प कॉम्बिनेशन आप ही हो! 😎",
 ];
 
 const SHAYARI_LIST = [
-  "خوابوں کی دنیا میں ہم نے اک جہاں بسایا ہے،\nہر خوشی میں تم کو، ہر دعا میں پایا ہے۔ 🖋️",
-  "منزلوں کی جستجو میں چلتے رہنا ہے،\nاندھیروں میں بھی چراغ جلاتے رہنا ہے۔ ✨",
-  "سچی دوستی اور سچا ساتھ زندگی کا قیمتی سرمایہ ہے،\nجو دل سے نبھایا جائے تو کبھی پرانا نہیں ہوتا۔ 💫",
+  "ख़्वाबों की दुनिया में हमने इक जहाँ बसाया है,\nहर ख़ुशी में तुमको, हर दुआ में पाया है। 🖋️",
+  "मंज़िलों की तलाश में चलते रहना है,\nअँधेरों में भी चिराग़ जलाते रहना है। ✨",
+  "सच्ची दोस्ती और सच्चा साथ ज़िंदगी की कीमती पूँजी है,\nजो दिल से निभाया जाए तो कभी पुराना नहीं होता। 💫",
 ];
 
 function getMenuCommandCount() {
@@ -1008,7 +1008,7 @@ async function handlePlayOrSongCommand(sock, chatId, msg, rawArgs = "") {
   if (!query) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ گانے یا سونگ کا نام لکھیں، مثلاً:\n`.play lala legi` یا `.song Yaad Piya Ji`" },
+      { text: "❌ गाने या सॉन्ग का नाम लिखें, जैसे:\n`.play lala legi` या `.song Yaad Piya Ji`" },
       { quoted: msg }
     );
     return;
@@ -1031,7 +1031,7 @@ async function handlePlayOrSongCommand(sock, chatId, msg, rawArgs = "") {
   } catch (err) {
     await sock.sendMessage(
       chatId,
-      { text: `🎵 *SONG SEARCH: ${query}*\n• *Note:* ${err?.message || "آڈیو فی الحال دستیاب نہیں ہو سکا۔"}` },
+      { text: `🎵 *SONG SEARCH: ${query}*\n• *Note:* ${err?.message || "ऑडियो फ़िलहाल उपलब्ध नहीं है।"}` },
       { quoted: msg }
     );
   }
@@ -1055,7 +1055,7 @@ async function convertQuotedVideoToMp3(sock, chatId, msg, quotedMsg) {
   if (!vidDownloaded) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ کسی ویڈیو کا ریپلائی کر کے `.mp3` لکھیں۔" },
+      { text: "❌ किसी वीडियो का रिप्लाई करके `.mp3` लिखें।" },
       { quoted: msg }
     );
     return;
@@ -1089,7 +1089,7 @@ async function convertQuotedVideoToMp3(sock, chatId, msg, quotedMsg) {
   } catch (err) {
     await sock.sendMessage(
       chatId,
-      { text: `❌ ویڈیو کو آڈیو میں تبدیل نہیں کیا جا سکا (${err?.message || "mp3 failed"})۔` },
+      { text: `❌ वीडियो को ऑडियो में नहीं बदला जा सका (${err?.message || "mp3 failed"})।` },
       { quoted: msg }
     );
   } finally {
@@ -1097,9 +1097,120 @@ async function convertQuotedVideoToMp3(sock, chatId, msg, quotedMsg) {
   }
 }
 
+/**
+ * साफ़ Opus वॉइस/ऑडियो (.vs) फ़ॉलबैक ताकि ऑडियो फ़ाइल खराब न हो
+ */
+async function sendCleanOpusAudioFromMedia(sock, chatId, msg, downloaded, maxSeconds = 12) {
+  const workDir = fs.mkdtempSync(path.join(TEMP_ROOT, "vsticker-"));
+  const ext = downloaded.kind === "video" ? "mp4" : "bin";
+  const inFile = path.join(workDir, `input.${ext}`);
+  const outOgg = path.join(workDir, "voice_sticker.ogg");
+
+  try {
+    fs.writeFileSync(inFile, downloaded.buffer);
+    await execFileAsync(
+      "ffmpeg",
+      [
+        "-y",
+        "-i",
+        inFile,
+        "-vn",
+        "-t",
+        String(maxSeconds),
+        "-ac",
+        "1",
+        "-ar",
+        "48000",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "64k",
+        outOgg,
+      ],
+      { timeout: 25000 }
+    );
+
+    const oggBuf = fs.readFileSync(outOgg);
+    if (!oggBuf || oggBuf.length < 100) {
+      throw new Error("Empty opus audio");
+    }
+
+    await sock.sendMessage(
+      chatId,
+      { audio: oggBuf, mimetype: "audio/ogg; codecs=opus", ptt: true },
+      { quoted: msg }
+    );
+    return true;
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * मूवी सर्च (.movie) — क्वेरी से मेल खाने वाले रिज़ल्ट ही दिखाता है; गलत क्लिप नहीं भेजता
+ */
+async function handleReliableMovieSearch(sock, chatId, msg, rawArgs = "") {
+  const query = String(rawArgs || "").trim();
+  if (!query) {
+    await sock.sendMessage(
+      chatId,
+      { text: "❌ मूवी का नाम लिखें, जैसे: `.movie Jawan` या `.movie Fast X`" },
+      { quoted: msg }
+    );
+    return;
+  }
+
+  const lowerQuery = query.toLowerCase();
+  const tokens = lowerQuery.split(/\s+/).filter((t) => t.length >= 2);
+
+  try {
+    const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=movie&entity=movie&limit=10`;
+    const resp = await fetch(searchUrl);
+    if (resp.ok) {
+      const data = await resp.json();
+      const results = Array.isArray(data?.results) ? data.results : [];
+      const matched = results.find((item) => {
+        const title = String(item?.trackName || "").toLowerCase();
+        if (!title) return false;
+        if (title.includes(lowerQuery)) return true;
+        return tokens.length > 0 && tokens.every((tok) => title.includes(tok));
+      });
+
+      if (matched) {
+        const lines = [
+          "🎬 *MOVIE DETAILS*",
+          `• *Title:* ${matched.trackName}`,
+          matched.primaryGenreName ? `• *Genre:* ${matched.primaryGenreName}` : null,
+          matched.releaseDate ? `• *Release:* ${String(matched.releaseDate).slice(0, 10)}` : null,
+          matched.longDescription
+            ? `• *Plot:* ${String(matched.longDescription).slice(0, 220)}...`
+            : null,
+        ].filter(Boolean);
+
+        if (matched.previewUrl) {
+          await sock.sendMessage(
+            chatId,
+            { video: { url: matched.previewUrl }, caption: lines.join("\n") },
+            { quoted: msg }
+          );
+        } else {
+          await sock.sendMessage(chatId, { text: lines.join("\n") }, { quoted: msg });
+        }
+        return;
+      }
+    }
+  } catch {}
+
+  await sock.sendMessage(
+    chatId,
+    { text: `❌ *"${query}"* नाम की सही मूवी जानकारी या क्लिप उपलब्ध नहीं मिली।` },
+    { quoted: msg }
+  );
+}
+
 async function handleHideTag(sock, chatId, msg, rawArgs = "", quotedMsg = null) {
   if (!chatId.endsWith("@g.us") || typeof sock.groupMetadata !== "function") {
-    await sock.sendMessage(chatId, { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" }, { quoted: msg });
+    await sock.sendMessage(chatId, { text: "❌ यह कमांड सिर्फ़ ग्रुप में काम करती है।" }, { quoted: msg });
     return;
   }
   const meta = await fetchGroupMetaSafe(sock, chatId);
@@ -1107,7 +1218,7 @@ async function handleHideTag(sock, chatId, msg, rawArgs = "", quotedMsg = null) 
   const jids = participants.map((p) => p?.id || p?.jid || p?.lid).filter(Boolean);
 
   if (jids.length === 0) {
-    await sock.sendMessage(chatId, { text: "⚠️ گروپ ممبران نہیں مل سکے۔" }, { quoted: msg });
+    await sock.sendMessage(chatId, { text: "⚠️ ग्रुप मेंबर नहीं मिल सके।" }, { quoted: msg });
     return;
   }
 
@@ -1156,7 +1267,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
   if (!downloaded || !downloaded.buffer?.length) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ کسی تصویر، ویڈیو یا آڈیو کا ریپلائی کر کے `.s` یا `.vs` بھیجیں۔" },
+      { text: "❌ किसी फ़ोटो, वीडियो या ऑडियो का रिप्लाई करके `.s` या `.vs` भेजें।" },
       { quoted: msg }
     );
     return;
@@ -1174,7 +1285,15 @@ async function processMediaCommand(sock, chatId, msg, result) {
 
   try {
     if (wantSound) {
-      await voiceStickerPack(sock, chatId, msg, result.quotedMsg);
+      try {
+        if (typeof voiceStickerPack === "function") {
+          await voiceStickerPack(sock, chatId, msg, result.quotedMsg);
+          return;
+        }
+      } catch {
+        // फ़ॉलबैक: साफ़ Opus ऑडियो भेजें ताकि करप्ट ऑडियो एरर न आए
+      }
+      await sendCleanOpusAudioFromMedia(sock, chatId, msg, downloaded);
       return;
     }
 
@@ -1183,7 +1302,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
   } catch (err) {
     await sock.sendMessage(
       chatId,
-      { text: `❌ اسٹیکر بنانے میں مسئلہ آیا (${err?.message || "sticker failed"})۔` },
+      { text: `❌ स्टिकर/ऑडियो बनाने में दिक्कत आई (${err?.message || "sticker failed"})।` },
       { quoted: msg }
     );
   }
@@ -1455,7 +1574,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!targetJid || typeof sock.profilePictureUrl !== "function") {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ کسی کے میسج کا ریپلائی کر کے یا نمبر/مینشن کے ساتھ `.dp` لکھیں۔" },
+                { text: "❌ किसी के मैसेज का रिप्लाई करके या नंबर/मेंशन के साथ `.dp` लिखें।" },
                 { quoted: msg }
               );
               continue;
@@ -1477,7 +1596,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               await sock.sendMessage(
                 chatId,
                 {
-                  text: "❌ اس یوزر یا چیٹ کی DP نہیں مل سکی (شاید DP لگی نہیں ہے یا پرائیویٹ ہے)۔",
+                  text: "❌ इस यूज़र या चैट की DP नहीं मिल सकी (शायद DP लगी नहीं है या प्राइवेट है)।",
                 },
                 { quoted: msg }
               );
@@ -1491,7 +1610,13 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           if (parsedDirect.command === "movie") {
-            await searchMovieInfo(sock, chatId, msg, parsedDirect.rawArgs);
+            try {
+              if (typeof searchMovieInfo === "function") {
+                await searchMovieInfo(sock, chatId, msg, parsedDirect.rawArgs);
+                continue;
+              }
+            } catch {}
+            await handleReliableMovieSearch(sock, chatId, msg, parsedDirect.rawArgs);
             continue;
           }
 
@@ -1512,7 +1637,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!src) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ ٹیکسٹ لکھیں، مثلاً: `.flip Shahzad`" },
+                { text: "❌ टेक्स्ट लिखें, जैसे: `.flip Shahzad`" },
                 { quoted: msg }
               );
               continue;
@@ -1527,7 +1652,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!word) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ لفظ لکھیں، مثلاً: `.define courage`" },
+                { text: "❌ शब्द लिखें, जैसे: `.define courage`" },
                 { quoted: msg }
               );
               continue;
@@ -1551,7 +1676,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             } catch {}
             await sock.sendMessage(
               chatId,
-              { text: `📖 *DEFINE — ${word}*\n• *Note:* فی الحال تعریف نہیں مل سکی۔` },
+              { text: `📖 *DEFINE — ${word}*\n• *Note:* फ़िलहाल परिभाषा नहीं मिल सकी।` },
               { quoted: msg }
             );
             continue;
@@ -1562,7 +1687,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!/^https?:\/\//i.test(longUrl)) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ مکمل لنک لکھیں، مثلاً: `.short https://example.com`" },
+                { text: "❌ पूरा लिंक लिखें, जैसे: `.short https://example.com`" },
                 { quoted: msg }
               );
               continue;
@@ -1583,7 +1708,7 @@ async function attachSocketEvents(sock, cleanNumber) {
                 }
               }
             } catch {}
-            await sock.sendMessage(chatId, { text: "❌ لنک شارٹ نہیں ہو سکا۔" }, { quoted: msg });
+            await sock.sendMessage(chatId, { text: "❌ लिंक शॉर्ट नहीं हो सका।" }, { quoted: msg });
             continue;
           }
 
@@ -1626,7 +1751,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!isGroup) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" },
+                { text: "❌ यह कमांड सिर्फ़ ग्रुप में काम करती है।" },
                 { quoted: msg }
               );
               continue;
@@ -1645,7 +1770,7 @@ async function attachSocketEvents(sock, cleanNumber) {
                     ? `👮 *GROUP ADMINS*\n• *Note:* ${note}\n\n${jids
                         .map((j) => `• @${normalizeJidUser(j)}`)
                         .join("\n")}`
-                    : "⚠️ کوئی ایڈمن نہیں ملا۔",
+                    : "⚠️ कोई एडमिन नहीं मिला।",
                 mentions: jids,
               },
               { quoted: msg }
@@ -1657,7 +1782,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!quotedMsg?.key) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ کسی میسج کا ریپلائی کر کے `.del` یا `.delete` لکھیں۔" },
+                { text: "❌ किसी मैसेज का रिप्लाई करके `.del` या `.delete` लिखें।" },
                 { quoted: msg }
               );
               continue;
@@ -1731,7 +1856,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           if (parsedDirect.command === "welcome") {
             const customMsg =
               String(parsedDirect.rawArgs || "").trim() ||
-              "خوش آمدید! گروپ کے قوانین کا خیال رکھیں۔";
+              "स्वागत है! ग्रुप के नियमों का ध्यान रखें।";
             const targetJid = resolveTargetJid(quotedMsg, mentionedJids, "");
             await sock.sendMessage(
               chatId,
@@ -1752,7 +1877,7 @@ async function attachSocketEvents(sock, cleanNumber) {
 
           if (parsedDirect.command === "goodbye") {
             const customMsg =
-              String(parsedDirect.rawArgs || "").trim() || "الوداع! پھر ملاقات ہوگی۔";
+              String(parsedDirect.rawArgs || "").trim() || "अलविदा! फिर मुलाक़ात होगी।";
             const targetJid = resolveTargetJid(quotedMsg, mentionedJids, "");
             await sock.sendMessage(
               chatId,
@@ -1780,10 +1905,10 @@ async function attachSocketEvents(sock, cleanNumber) {
                 text: [
                   `📌 *${String(gTitle).toUpperCase()} — RULES*`,
                   "",
-                  "1. ہر ممبر کا احترام کریں۔",
-                  "2. غیر ضروری اسپام یا بار بار میسجز نہ کریں۔",
-                  "3. اجازت کے بغیر گروپ لنکس شیئر نہ کریں۔",
-                  "4. ایڈمنز اور ماڈریٹرز کے ساتھ تعاون کریں۔",
+                  "1. हर सदस्य का सम्मान करें।",
+                  "2. बेवजह स्पैम या बार-बार मैसेज न भेजें।",
+                  "3. अनुमति के बिना ग्रुप लिंक शेयर न करें।",
+                  "4. एडमिन और मॉडरेटर के साथ सहयोग करें।",
                 ].join("\n"),
               },
               { quoted: msg }
@@ -1919,7 +2044,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!isGroup) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" },
+                { text: "❌ यह कमांड सिर्फ़ ग्रुप में काम करती है।" },
                 { quoted: msg }
               );
               continue;
@@ -1938,7 +2063,7 @@ async function attachSocketEvents(sock, cleanNumber) {
                 text:
                   listLines.length > 0
                     ? `👮 *GROUP ADMINS (${listLines.length})*\n\n${listLines.join("\n")}`
-                    : "⚠️ کوئی ایڈمن نہیں ملا۔",
+                    : "⚠️ कोई एडमिन नहीं मिला।",
                 mentions: jids,
               },
               { quoted: msg }
@@ -1960,7 +2085,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!isGroup) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" },
+                { text: "❌ यह कमांड सिर्फ़ ग्रुप में काम करती है।" },
                 { quoted: msg }
               );
               continue;
@@ -2023,7 +2148,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!isGroup || typeof sock.groupParticipantsUpdate !== "function") {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" },
+                { text: "❌ यह कमांड सिर्फ़ ग्रुप में काम करती है।" },
                 { quoted: msg }
               );
               continue;
@@ -2033,7 +2158,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               await sock.sendMessage(
                 chatId,
                 {
-                  text: `❌ کسی ممبر کو مینشن کریں یا اس کے میسج کا ریپلائی کر کے \`.${parsedDirect.command}\` لکھیں۔`,
+                  text: `❌ किसी मेंबर को मेंशन करें या उसके मैसेज का रिप्लाई करके \`.${parsedDirect.command}\` लिखें।`,
                 },
                 { quoted: msg }
               );
@@ -2059,7 +2184,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!isGroup || typeof sock.groupUpdateSubject !== "function") {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" },
+                { text: "❌ यह कमांड सिर्फ़ ग्रुप में काम करती है।" },
                 { quoted: msg }
               );
               continue;
@@ -2068,7 +2193,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!newSubject) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ نیا نام لکھیں، مثلاً: `.gname Shahzad VIP Group`" },
+                { text: "❌ नया नाम लिखें, जैसे: `.gname Shahzad VIP Group`" },
                 { quoted: msg }
               );
               continue;
@@ -2086,7 +2211,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!isGroup || typeof sock.groupUpdateDescription !== "function") {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" },
+                { text: "❌ यह कमांड सिर्फ़ ग्रुप में काम करती है।" },
                 { quoted: msg }
               );
               continue;
@@ -2095,7 +2220,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!newDesc) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ نئی ڈسکرپشن لکھیں، مثلاً: `.gdesc Welcome to our group`" },
+                { text: "❌ नई डिस्क्रिप्शन लिखें, जैसे: `.gdesc Welcome to our group`" },
                 { quoted: msg }
               );
               continue;
@@ -2113,7 +2238,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!isGroup || typeof sock.groupInviteCode !== "function") {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" },
+                { text: "❌ यह कमांड सिर्फ़ ग्रुप में काम करती है।" },
                 { quoted: msg }
               );
               continue;
@@ -2131,7 +2256,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!isGroup || typeof sock.groupSettingUpdate !== "function") {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" },
+                { text: "❌ यह कमांड सिर्फ़ ग्रुप में काम करती है।" },
                 { quoted: msg }
               );
               continue;
@@ -2164,7 +2289,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!valid.includes(choice)) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ استعمال کریں: `.rps rock` یا `.rps paper` یا `.rps scissors`" },
+                { text: "❌ लिखें: `.rps rock` या `.rps paper` या `.rps scissors`" },
                 { quoted: msg }
               );
               continue;
@@ -2195,7 +2320,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!q) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ سوال لکھیں، مثلاً: `.8ball کیا کل بارش ہوگی؟`" },
+                { text: "❌ सवाल लिखें, जैसे: `.8ball क्या कल बारिश होगी?`" },
                 { quoted: msg }
               );
               continue;
@@ -2227,7 +2352,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!src) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ ٹیکسٹ لکھیں، مثلاً: `.reverse Shahzad`" },
+                { text: "❌ टेक्स्ट लिखें, जैसे: `.reverse Shahzad`" },
                 { quoted: msg }
               );
               continue;
@@ -2243,7 +2368,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!src) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ ٹیکسٹ لکھیں، مثلاً: `.upper hello world`" },
+                { text: "❌ टेक्स्ट लिखें, जैसे: `.upper hello world`" },
                 { quoted: msg }
               );
               continue;
@@ -2262,7 +2387,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!src) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ ٹیکسٹ لکھیں، مثلاً: `.lower HELLO WORLD`" },
+                { text: "❌ टेक्स्ट लिखें, जैसे: `.lower HELLO WORLD`" },
                 { quoted: msg }
               );
               continue;
@@ -2281,7 +2406,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!src) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ ٹیکسٹ لکھیں، مثلاً: `.len Shahzad MD`" },
+                { text: "❌ टेक्स्ट लिखें, जैसे: `.len Shahzad MD`" },
                 { quoted: msg }
               );
               continue;
@@ -2304,7 +2429,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (parts.length < 3) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ درست فارمیٹ:\n`.poll سوال یہاں لکھیں | آپشن 1 | آپشن 2`" },
+                { text: "❌ सही फ़ॉर्मेट:\n`.poll सवाल यहाँ लिखें | विकल्प 1 | विकल्प 2`" },
                 { quoted: msg }
               );
               continue;
@@ -2338,7 +2463,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (choices.length < 2) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ کم از کم دو آپشنز لکھیں، مثلاً: `.pick چائے | کافی | جوس`" },
+                { text: "❌ कम से कम दो विकल्प लिखें, जैसे: `.pick चाय | कॉफ़ी | जूस`" },
                 { quoted: msg }
               );
               continue;
@@ -2352,7 +2477,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!isGroup) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ یہ کمانڈ صرف گروپ میں کام کرتی ہے۔" },
+                { text: "❌ यह कमांड सिर्फ़ ग्रुप में काम करती है।" },
                 { quoted: msg }
               );
               continue;
@@ -2364,7 +2489,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (jids.length < 2) {
               await sock.sendMessage(
                 chatId,
-                { text: "⚠️ گروپ میں کم از کم 2 ممبران ہونے چاہئیں۔" },
+                { text: "⚠️ ग्रुप में कम से कम 2 सदस्य होने चाहिए।" },
                 { quoted: msg }
               );
               continue;
@@ -2410,7 +2535,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!qText) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ کسی ٹیکسٹ میسج کا ریپلائی کر کے `.q` یا `.quote` لکھیں۔" },
+                { text: "❌ किसी टेक्स्ट मैसेज का रिप्लाई करके `.q` या `.quote` लिखें।" },
                 { quoted: msg }
               );
             } else {
@@ -2456,7 +2581,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (!sayText) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ کچھ لکھیں، مثلاً: `.say السلام علیکم`" },
+                { text: "❌ कुछ लिखें, जैसे: `.say नमस्ते`" },
                 { quoted: msg }
               );
             } else {
@@ -2470,7 +2595,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             if (ans === null) {
               await sock.sendMessage(
                 chatId,
-                { text: "❌ درست حساب لکھیں، مثلاً: `.calc (25 + 15) * 2`" },
+                { text: "❌ सही हिसाब लिखें, जैसे: `.calc (25 + 15) * 2`" },
                 { quoted: msg }
               );
             } else {
