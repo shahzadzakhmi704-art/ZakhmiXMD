@@ -328,34 +328,47 @@ async function fetchVideoBufferSafe(url, timeoutMs = 25000) {
   }
 }
 
+function isQueryTitleMatch(query, candidateTitle = "") {
+  const cleanQ = String(query || "").trim().toLowerCase();
+  const cleanT = String(candidateTitle || "").trim().toLowerCase();
+  if (!cleanQ || !cleanT) return false;
+  if (cleanT.includes(cleanQ)) return true;
+
+  const tokens = cleanQ.split(/\s+/).filter((t) => t.length >= 2);
+  if (tokens.length === 0) return false;
+  return tokens.every((tok) => cleanT.includes(tok));
+}
+
 async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
   const query = String(rawArgs || "").trim();
   if (!query) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ مووی یا ٹریلر کا نام لکھیں، مثلاً:\n`.movie Jawan` یا `.movie John trailer`" },
+      { text: "❌ مووی یا ٹریلر کا نام لکھیں، مثلاً:\n`.movie Jawan` یا `.movie Fast X`" },
       { quoted: msg }
     );
     return true;
   }
 
   try {
-    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=movie&limit=3`;
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=movie&entity=movie&limit=10`;
     const resp = await fetch(url);
     if (resp.ok) {
       const json = await resp.json();
       const results = Array.isArray(json?.results) ? json.results : [];
-      const item = results.find((r) => r.previewUrl) || results[0];
-      if (item && (item.trackName || item.collectionName)) {
-        const title = item.trackName || item.collectionName;
-        const director = item.artistName || "N/A";
-        const year = item.releaseDate ? String(item.releaseDate).slice(0, 4) : "N/A";
-        const genre = item.primaryGenreName || "Movie";
-        const desc = item.longDescription || item.shortDescription || "تفصیل دستیاب نہیں ہے۔";
-        const poster = item.artworkUrl100
-          ? String(item.artworkUrl100).replace("100x100bb", "600x600bb")
+      const matched =
+        results.find((r) => isQueryTitleMatch(query, r.trackName || r.collectionName)) || null;
+
+      if (matched && (matched.trackName || matched.collectionName)) {
+        const title = matched.trackName || matched.collectionName;
+        const director = matched.artistName || "N/A";
+        const year = matched.releaseDate ? String(matched.releaseDate).slice(0, 4) : "N/A";
+        const genre = matched.primaryGenreName || "Movie";
+        const desc = matched.longDescription || matched.shortDescription || "تفصیل دستیاب نہیں ہے۔";
+        const poster = matched.artworkUrl100
+          ? String(matched.artworkUrl100).replace("100x100bb", "600x600bb")
           : "";
-        const previewVideoUrl = item.previewUrl || "";
+        const previewVideoUrl = matched.previewUrl || "";
 
         const caption = [
           `🎬 *MOVIE — ${title.toUpperCase()}*`,
@@ -403,12 +416,14 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
 
   try {
     const archiveUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
-      `${query} AND mediatype:movies`
-    )}&fl[]=identifier,title,description&rows=1&page=1&output=json`;
+      `title:(${query}) AND mediatype:movies`
+    )}&fl[]=identifier,title,description&rows=5&page=1&output=json`;
     const aRes = await fetch(archiveUrl);
     if (aRes.ok) {
       const aJson = await aRes.json();
-      const doc = aJson?.response?.docs?.[0];
+      const docs = Array.isArray(aJson?.response?.docs) ? aJson.response.docs : [];
+      const doc = docs.find((d) => isQueryTitleMatch(query, d?.title || d?.identifier));
+
       if (doc?.identifier) {
         const metaUrl = `https://archive.org/metadata/${encodeURIComponent(doc.identifier)}`;
         const mRes = await fetch(metaUrl);
@@ -446,12 +461,82 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
     {
       text: [
         `🎬 *MOVIE: ${query}*`,
-        "• *Status:* اس نام کی مووی کلپ ابھی دستیاب نہیں ہو سکی، کسی اور مووی یا ٹریلر کا نام لکھیں (مثلاً `.movie Fast X` یا `.movie Avatar`)۔",
+        "• *Status:* اس نام کی درست مووی کلپ دستیاب نہیں ہے۔ براہِ کرم مکمل یا درست مووی کا نام لکھیں۔",
       ].join("\n"),
     },
     { quoted: msg }
   );
   return true;
+}
+
+async function sendValidatedAudioFromFile(sock, chatId, msg, inFile, dir, isVideo = false) {
+  const outOpus = path.join(dir, "voice_sticker.ogg");
+  const outMp3 = path.join(dir, "voice_sticker.mp3");
+
+  const opusArgs = isVideo
+    ? [
+        "-y",
+        "-i",
+        inFile,
+        "-vn",
+        "-t",
+        "12",
+        "-ac",
+        "1",
+        "-ar",
+        "48000",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "64k",
+        outOpus,
+      ]
+    : [
+        "-y",
+        "-i",
+        inFile,
+        "-t",
+        "12",
+        "-ac",
+        "1",
+        "-ar",
+        "48000",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "64k",
+        outOpus,
+      ];
+
+  await execFileAsync("ffmpeg", opusArgs, { timeout: 35000 }).catch(() => {});
+
+  if (fs.existsSync(outOpus) && fs.statSync(outOpus).size > 200) {
+    const opusBuf = fs.readFileSync(outOpus);
+    await sock.sendMessage(
+      chatId,
+      { audio: opusBuf, mimetype: "audio/ogg; codecs=opus", ptt: true },
+      { quoted: msg }
+    );
+    return true;
+  }
+
+  const mp3Args = isVideo
+    ? ["-y", "-i", inFile, "-vn", "-t", "12", "-acodec", "libmp3lame", "-ab", "128k", outMp3]
+    : ["-y", "-i", inFile, "-t", "12", "-acodec", "libmp3lame", "-ab", "128k", outMp3];
+
+  await execFileAsync("ffmpeg", mp3Args, { timeout: 35000 }).catch(() => {});
+
+  if (fs.existsSync(outMp3) && fs.statSync(outMp3).size > 200) {
+    const mp3Buf = fs.readFileSync(outMp3);
+    await sock.sendMessage(
+      chatId,
+      { audio: mp3Buf, mimetype: "audio/mpeg", ptt: false },
+      { quoted: msg }
+    );
+    return true;
+  }
+
+  return false;
 }
 
 async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
@@ -472,7 +557,6 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
   const dir = fs.mkdtempSync(path.join(TEMP_DIR, "vs-"));
   const inFile = path.join(dir, "input.bin");
   const outWebp = path.join(dir, "sticker.webp");
-  const outAudio = path.join(dir, "voice.ogg");
 
   try {
     fs.writeFileSync(inFile, dl.buffer);
@@ -480,13 +564,21 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
     if (dl.kind === "sticker") {
       await sock.sendMessage(chatId, { sticker: dl.buffer, mimetype: "image/webp" }, { quoted: msg });
       const fallbackAudio = findHackVoicePath();
-      if (fallbackAudio) {
+      if (fallbackAudio && fs.existsSync(fallbackAudio)) {
         const aBuf = fs.readFileSync(fallbackAudio);
-        await sock.sendMessage(
-          chatId,
-          { audio: aBuf, mimetype: "audio/ogg; codecs=opus", ptt: true },
-          { quoted: msg }
-        );
+        if (aBuf.byteLength > 200) {
+          const lower = fallbackAudio.toLowerCase();
+          const mime = lower.endsWith(".mp3")
+            ? "audio/mpeg"
+            : lower.endsWith(".opus") || lower.endsWith(".ogg")
+            ? "audio/ogg; codecs=opus"
+            : "audio/mp4";
+          await sock.sendMessage(
+            chatId,
+            { audio: aBuf, mimetype: mime, ptt: mime.includes("ogg") },
+            { quoted: msg }
+          );
+        }
       }
       return true;
     }
@@ -531,7 +623,7 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
         { timeout: 40000 }
       ).catch(() => {});
 
-      if (fs.existsSync(outWebp)) {
+      if (fs.existsSync(outWebp) && fs.statSync(outWebp).size > 200) {
         await sock.sendMessage(
           chatId,
           { sticker: fs.readFileSync(outWebp), mimetype: "image/webp" },
@@ -539,47 +631,26 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
         );
       }
 
-      await execFileAsync(
-        "ffmpeg",
-        ["-y", "-i", inFile, "-vn", "-acodec", "libopus", "-b:a", "64k", outAudio],
-        { timeout: 35000 }
-      ).catch(() => {});
-
-      if (fs.existsSync(outAudio) && fs.statSync(outAudio).size > 128) {
+      const audioSent = await sendValidatedAudioFromFile(sock, chatId, msg, inFile, dir, true);
+      if (!audioSent) {
         await sock.sendMessage(
           chatId,
-          { audio: fs.readFileSync(outAudio), mimetype: "audio/ogg; codecs=opus", ptt: true },
+          { text: "❌ اس ویڈیو سے صاف آڈیو ٹریک تیار نہیں ہو سکا۔" },
           { quoted: msg }
         );
-      } else {
-        await execFileAsync(
-          "ffmpeg",
-          ["-y", "-i", inFile, "-vn", "-acodec", "libmp3lame", "-ab", "128k", path.join(dir, "voice.mp3")],
-          { timeout: 35000 }
-        ).catch(() => {});
-        const mp3Path = path.join(dir, "voice.mp3");
-        if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 128) {
-          await sock.sendMessage(
-            chatId,
-            { audio: fs.readFileSync(mp3Path), mimetype: "audio/mpeg", ptt: false },
-            { quoted: msg }
-          );
-        }
       }
       return true;
     }
 
     if (dl.kind === "audio") {
-      await execFileAsync(
-        "ffmpeg",
-        ["-y", "-i", inFile, "-acodec", "libopus", "-b:a", "64k", outAudio],
-        { timeout: 30000 }
-      ).catch(() => {});
-      const audBuf = fs.existsSync(outAudio) ? fs.readFileSync(outAudio) : dl.buffer;
-      const mime = fs.existsSync(outAudio)
-        ? "audio/ogg; codecs=opus"
-        : dl.content?.mimetype || "audio/mpeg";
-      await sock.sendMessage(chatId, { audio: audBuf, mimetype: mime, ptt: true }, { quoted: msg });
+      const audioSent = await sendValidatedAudioFromFile(sock, chatId, msg, inFile, dir, false);
+      if (!audioSent) {
+        await sock.sendMessage(
+          chatId,
+          { text: "❌ یہ آڈیو فائل درست فارمیٹ میں کنورٹ نہیں ہو سکی۔" },
+          { quoted: msg }
+        );
+      }
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
