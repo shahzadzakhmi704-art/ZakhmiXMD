@@ -14,7 +14,7 @@ const {
 } = require("./commands100");
 const { handleLiveControlCommand } = require("./liveControl");
 const { getSongTrack } = require("./ytMusic");
-const { buildStickerBuffer, buildSoundStickerPack } = require("./stickerMaker");
+const { buildStickerBuffer } = require("./stickerMaker");
 const { runNewFeaturesIfMatched } = require("./newFeatures");
 const { runExtraToolsIfMatched } = require("./extraTools");
 const {
@@ -136,6 +136,7 @@ const SHORT_COMMAND_ALIASES = {
   m: "menu",
   k: "kick",
   s: "sticker",
+  v: "vsticker",
   vv: "vv",
   me: "me",
   p: "play",
@@ -171,6 +172,80 @@ const SHORT_COMMAND_ALIASES = {
   mv: "movie",
   tr: "translate",
 };
+
+const PRIORITY_HANDLED_COMMANDS = new Set([
+  "vv",
+  "tagall",
+  "hidetag",
+  "movie",
+  "play",
+  "song",
+  "sticker",
+  "vsticker",
+  "toimg",
+  "mp3",
+  "hack",
+  "dp",
+  "menu",
+  "me",
+  "pair",
+  "alive",
+  "runtime",
+  "jid",
+  "tagadmin",
+  "delete",
+  "mode",
+  "ping",
+  "time",
+  "countdown",
+  "welcome",
+  "goodbye",
+  "rules",
+  "report",
+  "afk",
+  "compliment",
+  "roast",
+  "love",
+  "iq",
+  "vibe",
+  "shayari",
+  "admins",
+  "warn",
+  "warns",
+  "resetwarn",
+  "purgewarns",
+  "promote",
+  "demote",
+  "gname",
+  "gdesc",
+  "invite",
+  "lock",
+  "unlock",
+  "roll",
+  "rps",
+  "8ball",
+  "joke",
+  "motivate",
+  "reverse",
+  "flip",
+  "upper",
+  "lower",
+  "length",
+  "poll",
+  "pick",
+  "ship",
+  "rate",
+  "fact",
+  "quote",
+  "info",
+  "say",
+  "calc",
+  "dice",
+  "coin",
+  "password",
+  "define",
+  "short",
+]);
 
 const COMMAND_REACTIONS = {
   menu: "📜",
@@ -349,6 +424,7 @@ const MENU_COMMAND_ENTRIES = [
   { emoji: "🎨", cmd: "s" },
   { emoji: "🔊", cmd: "vsticker" },
   { emoji: "🔊", cmd: "vs" },
+  { emoji: "🔊", cmd: "v" },
   { emoji: "🎧", cmd: "mp3" },
   { emoji: "👁️", cmd: "vv" },
   { emoji: "🎵", cmd: "play" },
@@ -691,7 +767,7 @@ function buildStyledBotMenu(state) {
       ]),
       prefixVal
     ),
-    ...formatMenuSection("4. MEDIA & STICKERS", pick(["sticker", "s", "vsticker", "vs", "mp3", "vv"]), prefixVal),
+    ...formatMenuSection("4. MEDIA & STICKERS", pick(["sticker", "s", "vsticker", "vs", "v", "mp3", "vv"]), prefixVal),
     ...formatMenuSection(
       "5. DOWNLOADERS & ONLINE",
       pick(["play", "p", "song", "movie", "tiktok", "yt", "ig", "weather", "wiki", "translate", "short"]),
@@ -793,6 +869,7 @@ function extractTextAndMedia(msg) {
           participant: contextInfo.participant,
         },
         message: quotedRaw,
+        rawQuotedMessage: contextInfo.quotedMessage,
       }
     : null;
 
@@ -931,7 +1008,7 @@ async function handlePlayOrSongCommand(sock, chatId, msg, rawArgs = "") {
   if (!query) {
     await sock.sendMessage(
       chatId,
-      { text: "❌ گانے یا سونگ کا نام لکھیں، مثلاً:\n`.play Yaad Piya Ji` یا `.song Willow`" },
+      { text: "❌ گانے یا سونگ کا نام لکھیں، مثلاً:\n`.play lala legi` یا `.song Yaad Piya Ji`" },
       { quoted: msg }
     );
     return;
@@ -941,8 +1018,6 @@ async function handlePlayOrSongCommand(sock, chatId, msg, rawArgs = "") {
     const out = await getSongTrack(query);
     if (out?.text) {
       await sock.sendMessage(chatId, { text: out.text }, { quoted: msg });
-    } else {
-      await sock.sendMessage(chatId, { text: `🎵 *SONG SEARCH:* *${query}*` }, { quoted: msg });
     }
     if (out?.audioBuffer && Buffer.isBuffer(out.audioBuffer) && out.audioBuffer.byteLength > 8192) {
       await sock
@@ -1090,6 +1165,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
   const effectiveKind = result.mediaType || downloaded.kind || "image";
   const wantSound =
     result.tool === "vs" ||
+    result.tool === "v" ||
     result.tool === "vsticker" ||
     effectiveKind === "video" ||
     effectiveKind === "audio" ||
@@ -1263,23 +1339,25 @@ async function attachSocketEvents(sock, cleanNumber) {
         const trimmedText = text.trim();
         const parsedDirect = parseCommand(trimmedText, state.prefix || ".");
 
-        const handledByNewFeatures = await runNewFeaturesIfMatched(
-          sock,
-          chatId,
-          msg,
-          trimmedText,
-          state.prefix || "."
-        );
-        if (handledByNewFeatures) continue;
+        if (!parsedDirect || !PRIORITY_HANDLED_COMMANDS.has(parsedDirect.command)) {
+          const handledByNewFeatures = await runNewFeaturesIfMatched(
+            sock,
+            chatId,
+            msg,
+            trimmedText,
+            state.prefix || "."
+          );
+          if (handledByNewFeatures) continue;
 
-        const handledByExtraTools = await runExtraToolsIfMatched(
-          sock,
-          chatId,
-          msg,
-          trimmedText,
-          state.prefix || "."
-        );
-        if (handledByExtraTools) continue;
+          const handledByExtraTools = await runExtraToolsIfMatched(
+            sock,
+            chatId,
+            msg,
+            trimmedText,
+            state.prefix || "."
+          );
+          if (handledByExtraTools) continue;
+        }
 
         if (
           parsedDirect &&
@@ -1418,7 +1496,7 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           if (parsedDirect.command === "hack") {
-            await simulatedHackScan(sock, chatId, msg, parsedDirect.rawArgs);
+            await simulatedHackScan(sock, chatId, msg, parsedDirect.rawArgs, quotedMsg, mentionedJids);
             continue;
           }
 
