@@ -20,6 +20,7 @@ const { runExtraToolsIfMatched } = require("./extraTools");
 const {
   unwrapMsg,
   getQuotedFromMsg,
+  hasAnyMediaNode,
   downloadMediaFromMsg,
   stickerToImage,
   revealViewOnce,
@@ -141,8 +142,12 @@ const SHORT_COMMAND_ALIASES = {
   s: "sticker",
   v: "vsticker",
   as: "vsticker",
+  sts: "vsticker",
   audiosticker: "vsticker",
   vv: "vv",
+  viewone: "vv",
+  viewonce: "vv",
+  vo: "vv",
   me: "me",
   p: "play",
   tg: "tagall",
@@ -250,44 +255,79 @@ const PRIORITY_HANDLED_COMMANDS = new Set([
   "password",
   "define",
   "short",
+  "owner",
+  "weather",
+  "wiki",
+  "translate",
+  "tts",
+  "qr",
 ]);
 
-const COMMAND_REACTIONS = {
+const SMART_COMMAND_REACTIONS = {
   menu: "📜",
+  m: "📜",
+  allcmds: "📚",
   owner: "👑",
   me: "✨",
   alive: "💚",
   runtime: "⏱️",
+  rt: "⏱️",
+  ping: "🏓",
+  time: "🕰️",
+  cd: "⏳",
+  countdown: "⏳",
   jid: "🆔",
-  tagadmin: "👮",
-  delete: "🗑️",
-  dp: "🖼️",
-  toimg: "🖼️",
-  song: "🎶",
-  play: "🎵",
-  mp3: "🎧",
+  info: "ℹ️",
+  ginfo: "ℹ️",
+  s: "🎨",
   sticker: "🎨",
+  vs: "🔊",
+  v: "🔊",
+  as: "🔊",
+  sts: "🔊",
   vsticker: "🔊",
+  audiosticker: "🔊",
+  toimg: "🖼️",
+  toimage: "🖼️",
+  dp: "🖼️",
+  getpp: "🖼️",
+  mp3: "🎧",
+  tomp3: "🎧",
+  toaudio: "🎧",
   vv: "👁️",
+  viewone: "👁️",
+  viewonce: "👁️",
+  vo: "👁️",
+  tts: "🗣️",
+  play: "🎵",
+  p: "🎵",
+  song: "🎶",
   movie: "🎬",
+  mv: "🎬",
   tiktok: "🎵",
+  tt: "🎵",
   yt: "▶️",
   ig: "📸",
   weather: "🌤️",
-  wiki: "📚",
+  wiki: "📖",
+  tr: "🌐",
   translate: "🌐",
   short: "🔗",
   qr: "📱",
-  password: "🔑",
-  flip: "🙃",
-  define: "📖",
-  antidelete: "🛡️",
+  define: "📘",
+  al: "🔗",
   antilink: "🔗",
+  on: "🔒",
   antilink_on: "🔒",
+  off: "🔓",
   antilink_off: "🔓",
-  mode: "⚙️",
+  ad: "🛡️",
+  antidelete: "🛡️",
+  tg: "📣",
   tagall: "📣",
-  hidetag: "📣",
+  ht: "📢",
+  hidetag: "📢",
+  tagadmin: "👮",
   admins: "👮",
   warn: "⚠️",
   warns: "📋",
@@ -295,57 +335,107 @@ const COMMAND_REACTIONS = {
   purgewarns: "🧹",
   promote: "⬆️",
   demote: "⬇️",
+  k: "🚫",
+  kick: "🚫",
+  kickall: "🚫",
   gname: "✏️",
+  setname: "✏️",
   gdesc: "📝",
+  setdesc: "📝",
+  link: "🔗",
   invite: "🔗",
   lock: "🔒",
   unlock: "🔓",
+  wel: "👋",
   welcome: "👋",
+  bye: "👋",
   goodbye: "👋",
   rules: "📌",
+  rep: "🚨",
   report: "🚨",
+  del: "🗑️",
+  delete: "🗑️",
   afk: "💤",
   compliment: "🌸",
   roast: "🔥",
   love: "❤️",
   iq: "🧠",
   vibe: "✨",
+  poetry: "🖋️",
   shayari: "🖋️",
-  countdown: "⏳",
+  roll: "🎯",
+  dice: "🎲",
+  coin: "🪙",
+  rps: "✊",
+  "8ball": "🎱",
+  joke: "😄",
+  motivate: "🔥",
+  fact: "💡",
+  q: "💬",
+  quote: "💬",
+  rev: "🔁",
+  reverse: "🔁",
+  flip: "🙃",
+  upper: "🔠",
+  lower: "🔡",
+  len: "📏",
+  length: "📏",
   poll: "📊",
   pick: "🎯",
   ship: "💘",
   rate: "⭐",
-  fact: "💡",
-  joke: "😄",
-  motivate: "🔥",
-  ping: "🏓",
-  time: "🕰️",
-  roll: "🎯",
-  rps: "✊",
-  "8ball": "🎱",
-  reverse: "🔁",
-  upper: "🔠",
-  lower: "🔡",
-  length: "📏",
+  say: "🗣️",
+  echo: "🗣️",
+  calc: "🧮",
+  pass: "🔑",
+  password: "🔑",
+  dh: "👾",
   hack: "👾",
-  kick: "🚫",
-  kickall: "🚫",
-  getpp: "🖼️",
-  tts: "🔊",
+  mode: "⚙️",
+  md: "⚙️",
   pair: "🔐",
   react: "⚡",
   getfile: "📄",
   delfile: "🗑️",
   status: "📊",
+  health: "🩺",
+  setprefix: "🔣",
   fix: "🔧",
-  quote: "💬",
-  info: "ℹ️",
-  say: "🗣️",
-  calc: "🧮",
-  dice: "🎲",
-  coin: "🪙",
+  restart: "🔄",
+  toggle: "🔀",
+  allow: "✅",
+  disallow: "⛔",
+  blockuser: "🚫",
+  unblockuser: "🔓",
+  users: "👥",
 };
+
+function getReactionForCommand(cmdName = "", rawCmdName = "") {
+  const cleanMain = String(cmdName || "").toLowerCase().replace(/^\.+/, "").trim();
+  const cleanRaw = String(rawCmdName || "").toLowerCase().replace(/^\.+/, "").trim();
+
+  if (cleanRaw && SMART_COMMAND_REACTIONS[cleanRaw]) {
+    return SMART_COMMAND_REACTIONS[cleanRaw];
+  }
+  if (cleanMain && SMART_COMMAND_REACTIONS[cleanMain]) {
+    return SMART_COMMAND_REACTIONS[cleanMain];
+  }
+
+  if (/stick|vs|webp/.test(cleanMain)) return "🎨";
+  if (/vv|view|vo/.test(cleanMain)) return "👁️";
+  if (/play|song|music|mp3|audio|tts/.test(cleanMain)) return "🎵";
+  if (/movie|film|video|yt|tt|ig/.test(cleanMain)) return "🎬";
+  if (/tag|warn|kick|ban|lock|link|admin|group/.test(cleanMain)) return "🛡️";
+  if (/menu|help|cmd|info|ping|alive|stat/.test(cleanMain)) return "📜";
+  return "⚡";
+}
+
+async function reactToCommandMessage(sock, chatId, msg, parsedCmd) {
+  if (!sock || typeof sock.sendMessage !== "function" || !msg?.key) return;
+  const emoji = getReactionForCommand(parsedCmd?.command, parsedCmd?.rawCmd);
+  if (!emoji) return;
+  await sock.sendMessage(chatId, { react: { text: emoji, key: msg.key } }).catch(() => {});
+}
 
 const FUN_FACTS = [
   "Honey never spoils and can remain edible for thousands of years.",
@@ -539,9 +629,109 @@ function buildCleanMenuCardText(state) {
   const ownerTitle = (state?.ownerName || config.ownerName || "Shahzad MD").toUpperCase();
   const modeVal = getBotMode().toLowerCase();
   const prefixVal = state?.prefix || ".";
-  const totalCmds = getMenuCommandCount();
   const uptimeStr = formatUptimeReadable(Date.now() - startTime);
-  const channelUrl = getChannelUrl();
+
+  const rawNames = [
+    ...(Array.isArray(ALL_100_COMMANDS)
+      ? ALL_100_COMMANDS.map((c) => String(c?.name || c?.cmd || c || "").trim())
+      : []),
+    "alive",
+    "allcmds",
+    "antilink",
+    "calc",
+    "coin",
+    "compliment",
+    "countdown",
+    "define",
+    "delete",
+    "demote",
+    "dice",
+    "dp",
+    "fact",
+    "flip",
+    "gdesc",
+    "gname",
+    "goodbye",
+    "hack",
+    "hidetag",
+    "info",
+    "invite",
+    "iq",
+    "jid",
+    "joke",
+    "length",
+    "lock",
+    "love",
+    "lower",
+    "me",
+    "menu",
+    "mode",
+    "motivate",
+    "movie",
+    "mp3",
+    "off",
+    "on",
+    "owner",
+    "pair",
+    "password",
+    "pick",
+    "ping",
+    "play",
+    "poll",
+    "promote",
+    "purgewarns",
+    "quote",
+    "rate",
+    "report",
+    "resetwarn",
+    "reverse",
+    "roast",
+    "roll",
+    "rps",
+    "rules",
+    "runtime",
+    "say",
+    "shayari",
+    "ship",
+    "short",
+    "song",
+    "sticker",
+    "tagadmin",
+    "tagall",
+    "time",
+    "toimg",
+    "unlock",
+    "upper",
+    "vibe",
+    "viewone",
+    "vs",
+    "vv",
+    "warn",
+    "warns",
+    "welcome",
+  ];
+
+  const uniqueSorted = Array.from(
+    new Set(
+      rawNames
+        .map((n) => n.replace(/^\.+/, "").toLowerCase().trim())
+        .filter((n) => /^[a-z0-9]+$/i.test(n))
+    )
+  ).sort((a, b) => a.localeCompare(b));
+
+  const grouped = new Map();
+  for (const cmd of uniqueSorted) {
+    const ch = /^[a-z]/i.test(cmd[0]) ? cmd[0].toUpperCase() : "#";
+    if (!grouped.has(ch)) grouped.set(ch, []);
+    grouped.get(ch).push(`${prefixVal}${cmd}`);
+  }
+
+  const azLines = [];
+  for (const [letter, cmds] of Array.from(grouped.entries()).sort((a, b) =>
+    a[0].localeCompare(b[0])
+  )) {
+    azLines.push(`*[ ${letter} ]* ${cmds.join(", ")}`);
+  }
 
   return [
     `╔════════════════════════════════╗`,
@@ -551,22 +741,15 @@ function buildCleanMenuCardText(state) {
     "┌─ *SYSTEM STATUS*",
     `│ • *Bot Name* : ${botTitle}`,
     `│ • *Owner*    : ${ownerTitle}`,
-    `│ • *Commands* : ${totalCmds}`,
+    `│ • *Commands* : ${uniqueSorted.length}`,
     `│ • *Uptime*   : ${uptimeStr}`,
     `│ • *Mode*     : ${modeVal}`,
     `│ • *Prefix*   : ${prefixVal}`,
     "└────────────────────────────────",
     "",
-    "┌─ *QUICK COMMANDS*",
-    `│ • ${prefixVal}allcmds — All ${totalCmds} Commands`,
-    `│ • ${prefixVal}vs      — Sound / Video Sticker`,
-    `│ • ${prefixVal}vv      — Open View Once`,
-    `│ • ${prefixVal}movie   — Movie Info`,
-    `│ • ${prefixVal}play    — Song / Audio`,
-    `│ • ${prefixVal}tagall  — Tag All Members`,
-    "└────────────────────────────────",
+    `*ALL COMMANDS (A - Z • ${uniqueSorted.length})*`,
     "",
-    `*Channel:* ${channelUrl}`,
+    ...azLines,
   ].join("\n");
 }
 
@@ -1136,9 +1319,179 @@ async function sendSingleMenuReply(sock, chatId, msg, state) {
   await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
 }
 
-async function sendReactionEmoji(sock, chatId, key, emoji) {
-  if (!emoji || !key || typeof sock.sendMessage !== "function") return;
-  await sock.sendMessage(chatId, { react: { text: emoji, key } }).catch(() => {});
+async function executeFallbackCommandSafely(sock, chatId, msg, parsed, state) {
+  const cmd = String(parsed?.command || "").toLowerCase();
+  const rawArgs = String(parsed?.rawArgs || "").trim();
+
+  if (cmd === "owner") {
+    const ownerName = state?.ownerName || config.ownerName || "Shahzad MD";
+    const ownerNum = getConfiguredOwnerNumber() || "Not Set";
+    await sock.sendMessage(
+      chatId,
+      {
+        text: [
+          "*BOT OWNER INFO*",
+          `*Owner:* ${ownerName}`,
+          `*Number:* ${ownerNum}`,
+          `*Bot:* ${state?.botName || config.botName || "Shahzad Zakhmi 007"}`,
+        ].join("\n"),
+      },
+      { quoted: msg }
+    );
+    return true;
+  }
+
+  if (cmd === "weather") {
+    const city = rawArgs || "Multan";
+    try {
+      const resp = await fetch(`https://wttr.in/${encodeURIComponent(city)}?format=j1`);
+      if (resp.ok) {
+        const data = await resp.json();
+        const cur = data?.current_condition?.[0];
+        if (cur) {
+          await sock.sendMessage(
+            chatId,
+            {
+              text: [
+                `*WEATHER — ${city.toUpperCase()}*`,
+                `*Temp:* ${cur.temp_C}°C`,
+                `*Condition:* ${cur.weatherDesc?.[0]?.value || "N/A"}`,
+                `*Humidity:* ${cur.humidity}%`,
+                `*Wind:* ${cur.windspeedKmph} km/h`,
+              ].join("\n"),
+            },
+            { quoted: msg }
+          );
+          return true;
+        }
+      }
+    } catch {}
+    await sock.sendMessage(
+      chatId,
+      { text: `*WEATHER — ${city}*\n*Note:* Could not fetch weather right now.` },
+      { quoted: msg }
+    );
+    return true;
+  }
+
+  if (cmd === "wiki") {
+    if (!rawArgs) {
+      await sock.sendMessage(chatId, { text: "Enter a topic, e.g. `.wiki Multan`." }, { quoted: msg });
+      return true;
+    }
+    try {
+      const resp = await fetch(
+        `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(rawArgs)}`
+      );
+      if (resp.ok) {
+        const j = await resp.json();
+        if (j?.extract) {
+          await sock.sendMessage(
+            chatId,
+            { text: `*WIKIPEDIA — ${String(j.title || rawArgs).toUpperCase()}*\n\n${j.extract}` },
+            { quoted: msg }
+          );
+          return true;
+        }
+      }
+    } catch {}
+    await sock.sendMessage(
+      chatId,
+      { text: `*WIKIPEDIA — ${rawArgs}*\n*Note:* Summary not found.` },
+      { quoted: msg }
+    );
+    return true;
+  }
+
+  if (cmd === "translate") {
+    const parts = rawArgs.split(/\s+/);
+    const targetLang = parts.length > 1 && /^[a-z]{2,5}$/i.test(parts[0]) ? parts[0] : "ur";
+    const phrase = targetLang === parts[0] ? parts.slice(1).join(" ").trim() : rawArgs;
+    if (!phrase) {
+      await sock.sendMessage(
+        chatId,
+        { text: "Use `.tr ur Hello friend` or `.translate en Salam`." },
+        { quoted: msg }
+      );
+      return true;
+    }
+    try {
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
+        targetLang
+      )}&dt=t&q=${encodeURIComponent(phrase)}`;
+      const resp = await fetch(url);
+      if (resp.ok) {
+        const arr = await resp.json();
+        const translated = Array.isArray(arr?.[0])
+          ? arr[0].map((item) => item?.[0] || "").join("").trim()
+          : "";
+        if (translated) {
+          await sock.sendMessage(
+            chatId,
+            { text: `*TRANSLATE (${targetLang.toUpperCase()})*\n\n${translated}` },
+            { quoted: msg }
+          );
+          return true;
+        }
+      }
+    } catch {}
+    await sock.sendMessage(
+      chatId,
+      { text: "Translation service is busy right now." },
+      { quoted: msg }
+    );
+    return true;
+  }
+
+  if (cmd === "tts") {
+    const speakText = rawArgs || extractQuotedText(getQuotedFromMsg(msg)?.message);
+    if (!speakText) {
+      await sock.sendMessage(
+        chatId,
+        { text: "Enter text for voice, e.g. `.tts Shahzad MD is online`." },
+        { quoted: msg }
+      );
+      return true;
+    }
+    try {
+      const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(
+        speakText.slice(0, 200)
+      )}&tl=en&client=tw-ob`;
+      const resp = await fetch(ttsUrl);
+      if (resp.ok) {
+        const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.length > 300) {
+          await sock.sendMessage(
+            chatId,
+            { audio: buf, mimetype: "audio/mpeg", ptt: true },
+            { quoted: msg }
+          );
+          return true;
+        }
+      }
+    } catch {}
+    await sock.sendMessage(chatId, { text: "TTS audio could not be generated." }, { quoted: msg });
+    return true;
+  }
+
+  if (cmd === "qr") {
+    const content = rawArgs || "https://whatsapp.com";
+    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=512x512&data=${encodeURIComponent(
+      content
+    )}`;
+    await sock
+      .sendMessage(
+        chatId,
+        { image: { url: qrUrl }, caption: `*QR CODE*\n${content}` },
+        { quoted: msg }
+      )
+      .catch(async () => {
+        await sock.sendMessage(chatId, { text: `*QR LINK:* ${qrUrl}` }, { quoted: msg });
+      });
+    return true;
+  }
+
+  return false;
 }
 
 async function handleIncomingMessage({
@@ -1189,7 +1542,8 @@ async function handleIncomingMessage({
     if (liveRes && liveRes.handled) {
       return {
         ...liveRes,
-        reactionEmoji: liveRes.reactionEmoji || COMMAND_REACTIONS[parsed.command] || "⚡",
+        reactionEmoji:
+          liveRes.reactionEmoji || getReactionForCommand(parsed.command, parsed.rawCmd),
       };
     }
   }
@@ -1224,7 +1578,7 @@ async function handleIncomingMessage({
   if (cmdRes && cmdRes.handled) {
     return {
       ...cmdRes,
-      reactionEmoji: cmdRes.reactionEmoji || COMMAND_REACTIONS[parsed.command] || "⚡",
+      reactionEmoji: cmdRes.reactionEmoji || getReactionForCommand(parsed.command, parsed.rawCmd),
     };
   }
   return cmdRes;
@@ -1247,12 +1601,13 @@ async function attachSocketEvents(sock, cleanNumber) {
         )
           continue;
 
-        if (hasViewOnceFlag(msg.message)) {
-          recentViewOnceByChat.set(chatId, {
-            key: msg.key,
-            message: msg.message,
-            ts: Date.now(),
-          });
+        if (hasViewOnceFlag(msg.message) || hasAnyMediaNode(msg.message)) {
+          const prevList = recentViewOnceByChat.get(chatId) || [];
+          const nextList = [
+            { key: msg.key, message: msg.message, ts: Date.now() },
+            ...prevList,
+          ].slice(0, 15);
+          recentViewOnceByChat.set(chatId, nextList);
         }
 
         const state = store.getState();
@@ -1304,12 +1659,7 @@ async function attachSocketEvents(sock, cleanNumber) {
             parsedDirect.command === "antilink_on" ||
             parsedDirect.command === "antilink_off")
         ) {
-          await sendReactionEmoji(
-            sock,
-            chatId,
-            msg.key,
-            COMMAND_REACTIONS[parsedDirect.command] || "🔗"
-          );
+          await reactToCommandMessage(sock, chatId, msg, parsedDirect);
           if (!isGroup) {
             await sock.sendMessage(
               chatId,
@@ -1379,12 +1729,7 @@ async function attachSocketEvents(sock, cleanNumber) {
         if (parsedDirect) {
           if (OWNER_ONLY_COMMANDS.has(parsedDirect.command) && !owner) continue;
 
-          await sendReactionEmoji(
-            sock,
-            chatId,
-            msg.key,
-            COMMAND_REACTIONS[parsedDirect.command] || "⚡"
-          );
+          await reactToCommandMessage(sock, chatId, msg, parsedDirect);
 
           if (parsedDirect.command === "allcmds") {
             await sock.sendMessage(
@@ -2546,6 +2891,15 @@ async function attachSocketEvents(sock, cleanNumber) {
             await sendLocalAudioFile(sock, chatId, getNextMeOpusFileName(), msg, true);
             continue;
           }
+
+          const ranFallback = await executeFallbackCommandSafely(
+            sock,
+            chatId,
+            msg,
+            parsedDirect,
+            state
+          );
+          if (ranFallback) continue;
         }
 
         const result = await handleIncomingMessage({
@@ -2564,7 +2918,9 @@ async function attachSocketEvents(sock, cleanNumber) {
 
         if (!result || !result.handled || result.type === "silent") continue;
 
-        await sendReactionEmoji(sock, chatId, msg.key, result.reactionEmoji || "⚡");
+        await sock
+          .sendMessage(chatId, { react: { text: result.reactionEmoji || "⚡", key: msg.key } })
+          .catch(() => {});
 
         if (result.type === "menu") {
           await sendSingleMenuReply(sock, chatId, msg, state);
