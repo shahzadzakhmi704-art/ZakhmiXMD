@@ -41,6 +41,11 @@ const DEFAULT_CHANNEL_URL = "https://whatsapp.com/channel/0029VbEwikpFsn0bMgleYj
 const DEFAULT_DP_URL =
   "https://raw.githubusercontent.com/shahzadzakhmi704-art/ZakhmiXMD/refs/heads/main/design_03_panel_2.png";
 
+const KNOWN_CHANNEL_INVITE_JIDS = {
+  "0029VbEZVfY7T8bSdql9DV2H": "120363408546920144@newsletter",
+  "0029VbEwikpFsn0bMgleYj0c": DEFAULT_CHANNEL_JID,
+};
+
 const groupWarnings = new Map();
 const afkUsers = new Map();
 const recentViewOnceByChat = new Map();
@@ -180,6 +185,7 @@ const SHORT_COMMAND_ALIASES = {
   tt: "tiktok",
   mv: "movie",
   tr: "translate",
+  gid: "jid",
 };
 
 const WORKING_MENU_COMMANDS = [
@@ -266,6 +272,7 @@ const WORKING_MENU_COMMANDS = [
 
 const PRIORITY_HANDLED_COMMANDS = new Set([
   ...WORKING_MENU_COMMANDS,
+  "gid",
   "viewone",
   "antilink_on",
   "antilink_off",
@@ -297,6 +304,7 @@ const SMART_COMMAND_REACTIONS = {
   invite: "🔗",
   iq: "🧠",
   jid: "🆔",
+  gid: "🆔",
   joke: "😄",
   length: "📏",
   lock: "🔒",
@@ -622,6 +630,82 @@ function getChannelUrl() {
 
 function getDpUrl() {
   return config.officialDpUrl || process.env.OFFICIAL_DP_URL || DEFAULT_DP_URL;
+}
+
+function extractChannelInviteCode(input = "") {
+  const str = String(input || "").trim();
+  if (!str) return "";
+  const urlMatch = str.match(/whatsapp\.com\/channel\/([A-Za-z0-9_-]+)/i);
+  if (urlMatch?.[1]) return urlMatch[1];
+  const bareMatch = str.match(/^(00[A-Za-z0-9_-]{8,})$/);
+  return bareMatch?.[1] || "";
+}
+
+function extractNewsletterJid(input = "") {
+  const str = String(input || "").trim();
+  const m = str.match(/([0-9]{6,30}@newsletter)/i);
+  return m?.[1] || "";
+}
+
+function collectTextFromMessageObject(msgObj) {
+  if (!msgObj || typeof msgObj !== "object") return "";
+  const m = unwrapMsg(msgObj);
+  if (!m || typeof m !== "object") return "";
+  const parts = [
+    m.conversation,
+    m.extendedTextMessage?.text,
+    m.extendedTextMessage?.matchedText,
+    m.extendedTextMessage?.canonicalUrl,
+    m.extendedTextMessage?.title,
+    m.extendedTextMessage?.description,
+    m.imageMessage?.caption,
+    m.videoMessage?.caption,
+    m.documentMessage?.caption,
+  ];
+  return parts.filter(Boolean).join(" ").trim();
+}
+
+async function resolveChannelJidInfo(sock, rawArg = "", quotedMsg = null) {
+  const combinedText = [
+    String(rawArg || "").trim(),
+    extractQuotedText(quotedMsg?.message),
+    collectTextFromMessageObject(quotedMsg?.rawQuotedMessage),
+    collectTextFromMessageObject(quotedMsg?.message),
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const directJid = extractNewsletterJid(combinedText);
+  const inviteCode = extractChannelInviteCode(combinedText);
+
+  if (!directJid && !inviteCode) {
+    return null;
+  }
+
+  let channelName = "";
+  let channelJid = directJid || (inviteCode ? KNOWN_CHANNEL_INVITE_JIDS[inviteCode] || "" : "");
+
+  if (typeof sock?.newsletterMetadata === "function") {
+    try {
+      const meta = directJid
+        ? await withTimeout(sock.newsletterMetadata("jid", directJid), 8000, "Newsletter lookup timeout")
+        : await withTimeout(
+            sock.newsletterMetadata("invite", inviteCode),
+            8000,
+            "Newsletter invite lookup timeout"
+          );
+      if (meta?.id) channelJid = String(meta.id);
+      if (meta?.name || meta?.thread_metadata?.name?.text) {
+        channelName = String(meta.name || meta.thread_metadata?.name?.text || "").trim();
+      }
+    } catch {}
+  }
+
+  return {
+    channelJid,
+    channelName,
+    inviteCode,
+  };
 }
 
 function buildCleanMenuCardText(state) {
@@ -1140,6 +1224,24 @@ async function sendLocalAudioFile(sock, chatId, fileName, msg, ptt = false) {
   return true;
 }
 
+async function sendOwnerReplyWithVoice(sock, chatId, msg, state) {
+  const ownerName = state?.ownerName || config.ownerName || "Shahzad MD";
+  const ownerNum = getConfiguredOwnerNumber() || "Not Set";
+  await sock.sendMessage(
+    chatId,
+    {
+      text: [
+        "*BOT OWNER INFO*",
+        `*Owner:* ${ownerName}`,
+        `*Number:* ${ownerNum}`,
+        `*Bot:* ${state?.botName || config.botName || "Shahzad Zakhmi 007"}`,
+      ].join("\n"),
+    },
+    { quoted: msg }
+  );
+  await sendLocalAudioFile(sock, chatId, OWNER_AUDIO, msg, false);
+}
+
 async function sendSingleMenuReply(sock, chatId, msg, state) {
   const menuText = buildCleanMenuCardText(state);
   const ctx = buildForwardedChannelContext();
@@ -1215,20 +1317,7 @@ async function executeFallbackCommandSafely(sock, chatId, msg, parsed, state) {
   const rawArgs = String(parsed?.rawArgs || "").trim();
 
   if (cmd === "owner") {
-    const ownerName = state?.ownerName || config.ownerName || "Shahzad MD";
-    const ownerNum = getConfiguredOwnerNumber() || "Not Set";
-    await sock.sendMessage(
-      chatId,
-      {
-        text: [
-          "*BOT OWNER INFO*",
-          `*Owner:* ${ownerName}`,
-          `*Number:* ${ownerNum}`,
-          `*Bot:* ${state?.botName || config.botName || "Shahzad Zakhmi 007"}`,
-        ].join("\n"),
-      },
-      { quoted: msg }
-    );
+    await sendOwnerReplyWithVoice(sock, chatId, msg, state);
     return true;
   }
 
@@ -1622,6 +1711,11 @@ async function attachSocketEvents(sock, cleanNumber) {
 
           await reactToCommandMessage(sock, chatId, msg, parsedDirect);
 
+          if (parsedDirect.command === "owner") {
+            await sendOwnerReplyWithVoice(sock, chatId, msg, state);
+            continue;
+          }
+
           if (parsedDirect.command === "allcmds") {
             await sock.sendMessage(
               chatId,
@@ -1797,7 +1891,35 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           if (parsedDirect.command === "jid") {
-            const targetJid = quotedMsg?.key?.participant || chatId;
+            const channelInfo = await resolveChannelJidInfo(sock, parsedDirect.rawArgs, quotedMsg);
+            if (channelInfo) {
+              await sock.sendMessage(
+                chatId,
+                {
+                  text: channelInfo.channelJid
+                    ? [
+                        "*CHANNEL JID INFO*",
+                        channelInfo.channelName ? `*Name:* ${channelInfo.channelName}` : "",
+                        channelInfo.inviteCode ? `*Invite:* ${channelInfo.inviteCode}` : "",
+                        `*Channel JID:* \`${channelInfo.channelJid}\``,
+                      ]
+                        .filter(Boolean)
+                        .join("\n")
+                    : [
+                        "*CHANNEL JID NOT RESOLVED*",
+                        channelInfo.inviteCode ? `*Invite:* ${channelInfo.inviteCode}` : "",
+                        "*Note:* Channel JID could not be retrieved from WhatsApp metadata for this invite link.",
+                      ]
+                        .filter(Boolean)
+                        .join("\n"),
+                },
+                { quoted: msg }
+              );
+              continue;
+            }
+
+            const targetJid =
+              resolveTargetJid(quotedMsg, mentionedJids, parsedDirect.rawArgs) || chatId;
             await sock.sendMessage(
               chatId,
               { text: `*JID INFO*\n*Chat JID:* \`${chatId}\`\n*Target JID:* \`${targetJid}\`` },
