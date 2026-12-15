@@ -3,6 +3,7 @@ const cors = require("cors");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const crypto = require("crypto");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
 const config = require("./config");
@@ -32,7 +33,7 @@ const execFileAsync = promisify(execFile);
 const startTime = Date.now();
 const store = new PersistentStore();
 
-const MAX_CONCURRENT_SESSIONS = Number(process.env.MAX_CONCURRENT_SESSIONS || 1000);
+const MAX_CONCURRENT_SESSIONS = Number(process.env.MAX_CONCURRENT_SESSIONS || 2500);
 const DEFAULT_OWNER_NUMBER = "923067293211";
 const DEFAULT_CHANNEL_JID = "120363412390960714@newsletter";
 const DEFAULT_CHANNEL_URL = "https://whatsapp.com/channel/0029Vb9kgmeId7nQ2BCcte22";
@@ -171,21 +172,85 @@ function setBotMode(nextMode) {
 }
 
 const activeSockets = new Map();
+const socketGenerationByPhone = new Map();
 const connectedNumbers = new Set();
 const sessionStatusByPhone = new Map();
 const sessionLocksByPhone = new Map();
+const reconnectTimersByPhone = new Map();
 const pairRateLimit = new Map();
 const processedMsgIds = new Map();
 
 let lastConnectionError = null;
 let meOpusIndex = 0;
+let cachedWaVersion = null;
+let cachedWaVersionAt = 0;
 
 const SESSIONS_ROOT = path.join(process.cwd(), "sessions");
+const REGISTRY_FILE = path.join(SESSIONS_ROOT, "_registered_numbers.json");
 const MEDIA_FOLDER = path.join(process.cwd(), "bot/media");
 const TEMP_ROOT = path.join(os.tmpdir(), "shahzad-007-work");
 
 fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
 fs.mkdirSync(TEMP_ROOT, { recursive: true });
+
+function loadRegisteredNumbersRegistry() {
+  try {
+    if (!fs.existsSync(REGISTRY_FILE)) return new Set();
+    const raw = JSON.parse(fs.readFileSync(REGISTRY_FILE, "utf8"));
+    if (Array.isArray(raw)) {
+      return new Set(raw.map((x) => normalizePhone(x)).filter((x) => x.length >= 8));
+    }
+  } catch {}
+  return new Set();
+}
+
+function saveRegisteredNumbersRegistry(regSet) {
+  try {
+    fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
+    fs.writeFileSync(REGISTRY_FILE, JSON.stringify(Array.from(regSet), null, 2));
+  } catch {}
+}
+
+function registerSavedNumber(phone) {
+  const clean = normalizePhone(phone);
+  if (clean.length < 8) return;
+  const set = loadRegisteredNumbersRegistry();
+  if (!set.has(clean)) {
+    set.add(clean);
+    saveRegisteredNumbersRegistry(set);
+  }
+}
+
+function unregisterSavedNumber(phone) {
+  const clean = normalizePhone(phone);
+  if (!clean) return;
+  const set = loadRegisteredNumbersRegistry();
+  if (set.delete(clean)) {
+    saveRegisteredNumbersRegistry(set);
+  }
+}
+
+function buildUniqueBrowserTuple(cleanNumber) {
+  const hash = crypto.createHash("sha256").update(cleanNumber).digest("hex");
+  const tail = cleanNumber.slice(-4) || "0000";
+  const patch = parseInt(hash.slice(0, 4), 16) % 9000;
+  return [`ShahzadMD-${tail}`, "Chrome", `124.0.${patch}`];
+}
+
+async function getCachedBaileysVersion(fetchLatestBaileysVersion) {
+  const now = Date.now();
+  if (cachedWaVersion && now - cachedWaVersionAt < 6 * 60 * 60 * 1000) {
+    return cachedWaVersion;
+  }
+  const { version } = await withTimeout(
+    fetchLatestBaileysVersion(),
+    12000,
+    "WhatsApp version fetch timeout."
+  );
+  cachedWaVersion = version;
+  cachedWaVersionAt = now;
+  return version;
+}
 
 const MENU_AUDIO = "AUD-20261212-WA0109.mp3";
 const OWNER_AUDIO = "AUD-20261212-WA0110.mp3";
@@ -642,14 +707,17 @@ function containsAnyLink(text = "") {
   );
 }
 
-function markMessageOnce(msgId) {
+function markMessageOnce(msgId, sessionNumber = "") {
   if (!msgId) return true;
+  const scopedKey = `${sessionNumber || "default"}:${msgId}`;
   const now = Date.now();
-  for (const [k, ts] of processedMsgIds.entries()) {
-    if (now - ts > 60000) processedMsgIds.delete(k);
+  if (processedMsgIds.size > 15000) {
+    for (const [k, ts] of processedMsgIds.entries()) {
+      if (now - ts > 60000) processedMsgIds.delete(k);
+    }
   }
-  if (processedMsgIds.has(msgId)) return false;
-  processedMsgIds.set(msgId, now);
+  if (processedMsgIds.has(scopedKey)) return false;
+  processedMsgIds.set(scopedKey, now);
   return true;
 }
 
@@ -2119,7 +2187,7 @@ async function attachSocketEvents(sock, cleanNumber) {
     for (const msg of messages || []) {
       try {
         if (!msg?.message || !msg?.key) continue;
-        if (!markMessageOnce(msg.key.id)) continue;
+        if (!markMessageOnce(msg.key.id, cleanNumber)) continue;
 
         const chatId = msg.key.remoteJid;
         if (
@@ -3556,6 +3624,18 @@ async function attachSocketEvents(sock, cleanNumber) {
   });
 }
 
+function scheduleReconnectForNumber(cleanNumber, delayMs = 3000) {
+  if (reconnectTimersByPhone.has(cleanNumber)) return;
+  const timer = setTimeout(() => {
+    reconnectTimersByPhone.delete(cleanNumber);
+    startOrPairWhatsAppSession(cleanNumber, { wantCode: false }).catch((err) => {
+      lastConnectionError = err?.message || String(err);
+      setSessionStatus(cleanNumber, "disconnected", { lastError: lastConnectionError });
+    });
+  }, delayMs);
+  reconnectTimersByPhone.set(cleanNumber, timer);
+}
+
 async function startOrPairWhatsAppSession(
   phoneNumber,
   { wantCode = false, forceFresh = false } = {}
@@ -3566,6 +3646,12 @@ async function startOrPairWhatsAppSession(
   }
 
   return withSessionLock(cleanNumber, async () => {
+    const pendingTimer = reconnectTimersByPhone.get(cleanNumber);
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      reconnectTimersByPhone.delete(cleanNumber);
+    }
+
     const isNewSession = !activeSockets.has(cleanNumber) && !connectedNumbers.has(cleanNumber);
     if (isNewSession && activeSockets.size >= MAX_CONCURRENT_SESSIONS) {
       throw new Error(`Maximum concurrent session limit (${MAX_CONCURRENT_SESSIONS}) reached.`);
@@ -3586,7 +3672,6 @@ async function startOrPairWhatsAppSession(
       useMultiFileAuthState,
       fetchLatestBaileysVersion,
       DisconnectReason,
-      Browsers,
       makeCacheableSignalKeyStore,
     } = baileys;
 
@@ -3626,16 +3711,8 @@ async function startOrPairWhatsAppSession(
     const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
     setSessionStatus(cleanNumber, wantCode ? "pairing_pending" : "connecting", { lastError: null });
 
-    const { version } = await withTimeout(
-      fetchLatestBaileysVersion(),
-      12000,
-      "WhatsApp version fetch timeout."
-    );
-
-    const browserTuple =
-      typeof Browsers?.ubuntu === "function"
-        ? Browsers.ubuntu("Chrome")
-        : ["Ubuntu", "Chrome", "20.0.04"];
+    const version = await getCachedBaileysVersion(fetchLatestBaileysVersion);
+    const browserTuple = buildUniqueBrowserTuple(cleanNumber);
 
     const silentLogger = {
       level: "silent",
@@ -3656,6 +3733,9 @@ async function startOrPairWhatsAppSession(
           }
         : state;
 
+    const genId = (socketGenerationByPhone.get(cleanNumber) || 0) + 1;
+    socketGenerationByPhone.set(cleanNumber, genId);
+
     const sock = makeWASocket({
       version,
       auth: authConfig,
@@ -3665,23 +3745,31 @@ async function startOrPairWhatsAppSession(
       qrTimeout: 60000,
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 60000,
-      keepAliveIntervalMs: 15000,
+      keepAliveIntervalMs: 20000,
       markOnlineOnConnect: false,
       syncFullHistory: false,
+      shouldSyncHistoryMessage: () => false,
       generateHighQualityLinkPreview: false,
     });
 
     activeSockets.set(cleanNumber, sock);
     await attachSocketEvents(sock, cleanNumber);
-    sock.ev.on("creds.update", saveCreds);
+    sock.ev.on("creds.update", async () => {
+      await saveCreds();
+      if (state?.creds?.registered) {
+        registerSavedNumber(cleanNumber);
+      }
+    });
 
     sock.ev.on("connection.update", (update) => {
+      if (socketGenerationByPhone.get(cleanNumber) !== genId) return;
       const { connection, lastDisconnect } = update || {};
       if (connection === "open") {
         lastConnectionError = null;
         antiLinkAutoEnabled = true;
+        registerSavedNumber(cleanNumber);
         setSessionStatus(cleanNumber, "open", { lastError: null });
-        console.log(`[ShahzadXMD] WhatsApp linked & open: +${cleanNumber}`);
+        console.log(`[ShahzadXMD] WhatsApp linked & open: +${cleanNumber} (Total: ${connectedNumbers.size})`);
       } else if (connection === "close") {
         if (activeSockets.get(cleanNumber) === sock) {
           activeSockets.delete(cleanNumber);
@@ -3694,6 +3782,7 @@ async function startOrPairWhatsAppSession(
         console.log(`[ShahzadXMD] Socket closed (+${cleanNumber}):`, reasonText);
 
         if (statusCode === DisconnectReason?.loggedOut || statusCode === 401) {
+          unregisterSavedNumber(cleanNumber);
           setSessionStatus(cleanNumber, "logged_out", { lastError: reasonText });
           fs.rmSync(sessionDir, { recursive: true, force: true });
           return;
@@ -3701,24 +3790,21 @@ async function startOrPairWhatsAppSession(
 
         setSessionStatus(cleanNumber, "disconnected", { lastError: reasonText });
         if (state?.creds?.registered) {
-          setTimeout(() => {
-            startOrPairWhatsAppSession(cleanNumber, { wantCode: false }).catch((err) => {
-              lastConnectionError = err?.message || String(err);
-              setSessionStatus(cleanNumber, "disconnected", { lastError: lastConnectionError });
-            });
-          }, 2500);
+          const jitterDelay = 2500 + Math.floor(Math.random() * 2500);
+          scheduleReconnectForNumber(cleanNumber, jitterDelay);
         }
       }
     });
 
     if (state?.creds?.registered) {
+      registerSavedNumber(cleanNumber);
       return { code: "ALREADY_CONNECTED", status: sessionStatusByPhone.get(cleanNumber) };
     }
     if (!wantCode) {
       return { code: "STARTED", status: sessionStatusByPhone.get(cleanNumber) };
     }
 
-    await sleep(2000);
+    await sleep(1800);
     const rawCode = await withTimeout(
       sock.requestPairingCode(cleanNumber),
       20000,
@@ -3748,10 +3834,9 @@ async function requestRealWhatsAppPairingCode(phoneNumber, opts = {}) {
 
 async function restoreSavedSessions() {
   try {
+    const candidatePhones = loadRegisteredNumbersRegistry();
     const entries = fs.readdirSync(SESSIONS_ROOT, { withFileTypes: true });
-    let count = 0;
     for (const entry of entries) {
-      if (count >= MAX_CONCURRENT_SESSIONS) break;
       if (!entry.isDirectory()) continue;
       const phone = normalizePhone(entry.name);
       if (phone.length < 8) continue;
@@ -3765,18 +3850,45 @@ async function restoreSavedSessions() {
         isReg = Boolean(parsed?.registered);
       } catch {}
 
-      if (!isReg) continue;
-      count += 1;
-      startOrPairWhatsAppSession(phone, { wantCode: false }).catch((err) => {
-        lastConnectionError = err?.message || String(err);
-        setSessionStatus(phone, "disconnected", { lastError: lastConnectionError });
-      });
-      await sleep(750);
+      if (isReg) {
+        candidatePhones.add(phone);
+      }
+    }
+
+    saveRegisteredNumbersRegistry(candidatePhones);
+
+    const phonesList = Array.from(candidatePhones).slice(0, MAX_CONCURRENT_SESSIONS);
+    const BATCH_SIZE = 15;
+    for (let i = 0; i < phonesList.length; i += BATCH_SIZE) {
+      const batch = phonesList.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        batch.map((phone) =>
+          startOrPairWhatsAppSession(phone, { wantCode: false }).catch((err) => {
+            lastConnectionError = err?.message || String(err);
+            setSessionStatus(phone, "disconnected", { lastError: lastConnectionError });
+          })
+        )
+      );
+      await sleep(600);
     }
   } catch (err) {
     lastConnectionError = err?.message || String(err);
   }
 }
+
+setInterval(() => {
+  try {
+    const regPhones = loadRegisteredNumbersRegistry();
+    for (const phone of regPhones) {
+      if (!activeSockets.has(phone) && !reconnectTimersByPhone.has(phone)) {
+        const credsPath = path.join(SESSIONS_ROOT, phone, "creds.json");
+        if (fs.existsSync(credsPath)) {
+          scheduleReconnectForNumber(phone, 1500 + Math.floor(Math.random() * 2000));
+        }
+      }
+    }
+  } catch {}
+}, 45000).unref();
 
 function createWebServer() {
   const app = express();
@@ -3918,9 +4030,9 @@ function createWebServer() {
 </head>
 <body>
   <div class="panel">
-    <div class="tag">NEON MATRIX • BAILEYS ENGINE</div>
+    <div class="tag">NEON MATRIX • MULTI-SESSION ENGINE</div>
     <h1>SHAHZAD ZAKHMI 007</h1>
-    <p class="sub">SHAHZAD MD — WhatsApp Pairing Portal (Capacity up to ${MAX_CONCURRENT_SESSIONS} Sessions)</p>
+    <p class="sub">SHAHZAD MD — WhatsApp Pairing Portal (Capacity up to ${MAX_CONCURRENT_SESSIONS} Active Users)</p>
 
     <div class="stats-grid">
       <div class="stat-box"><div class="stat-label">API Status</div><div id="stApi" class="stat-val">CHECKING</div></div>
@@ -4043,6 +4155,7 @@ function createWebServer() {
       ownerNumber: getConfiguredOwnerNumber(),
       channelJid: getChannelJid(),
       connectedSessions: getConnectedSessionCount(),
+      activeSockets: activeSockets.size,
       maxSessions: MAX_CONCURRENT_SESSIONS,
       totalCommands: getMenuCommandCount(),
       uptimeMs: Date.now() - startTime,
