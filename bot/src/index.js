@@ -42,6 +42,7 @@ const DEFAULT_DP_URL =
 
 const groupWarnings = new Map();
 const afkUsers = new Map();
+const recentViewOnceByChat = new Map();
 let antiLinkAutoEnabled = true;
 const antiLinkDisabledGroups = new Set();
 const antiLinkStrikes = new Map();
@@ -139,6 +140,8 @@ const SHORT_COMMAND_ALIASES = {
   k: "kick",
   s: "sticker",
   v: "vsticker",
+  as: "vsticker",
+  audiosticker: "vsticker",
   vv: "vv",
   me: "me",
   p: "play",
@@ -344,113 +347,6 @@ const COMMAND_REACTIONS = {
   coin: "🪙",
 };
 
-const MENU_COMMAND_ENTRIES = [
-  { emoji: "📜", cmd: "menu" },
-  { emoji: "📜", cmd: "m" },
-  { emoji: "👑", cmd: "owner" },
-  { emoji: "✨", cmd: "me" },
-  { emoji: "💚", cmd: "alive" },
-  { emoji: "⏱️", cmd: "runtime" },
-  { emoji: "🆔", cmd: "jid" },
-  { emoji: "🏓", cmd: "ping" },
-  { emoji: "🕰️", cmd: "time" },
-  { emoji: "ℹ️", cmd: "info" },
-  { emoji: "💬", cmd: "quote" },
-  { emoji: "🗣️", cmd: "say" },
-  { emoji: "🧮", cmd: "calc" },
-  { emoji: "🔁", cmd: "reverse" },
-  { emoji: "🙃", cmd: "flip" },
-  { emoji: "🔠", cmd: "upper" },
-  { emoji: "🔡", cmd: "lower" },
-  { emoji: "📏", cmd: "length" },
-  { emoji: "⏳", cmd: "countdown" },
-  { emoji: "🗑️", cmd: "delete" },
-  { emoji: "🖼️", cmd: "dp" },
-  { emoji: "🖼️", cmd: "toimg" },
-  { emoji: "🖼️", cmd: "getpp" },
-  { emoji: "🔊", cmd: "tts" },
-  { emoji: "⚡", cmd: "react" },
-  { emoji: "📱", cmd: "qr" },
-  { emoji: "🔑", cmd: "password" },
-  { emoji: "📖", cmd: "define" },
-  { emoji: "👮", cmd: "admins" },
-  { emoji: "👮", cmd: "tagadmin" },
-  { emoji: "📣", cmd: "hidetag" },
-  { emoji: "📣", cmd: "ht" },
-  { emoji: "⚠️", cmd: "warn" },
-  { emoji: "📋", cmd: "warns" },
-  { emoji: "✅", cmd: "resetwarn" },
-  { emoji: "🧹", cmd: "purgewarns" },
-  { emoji: "⬆️", cmd: "promote" },
-  { emoji: "⬇️", cmd: "demote" },
-  { emoji: "✏️", cmd: "gname" },
-  { emoji: "📝", cmd: "gdesc" },
-  { emoji: "🔗", cmd: "invite" },
-  { emoji: "🔒", cmd: "lock" },
-  { emoji: "🔓", cmd: "unlock" },
-  { emoji: "👋", cmd: "welcome" },
-  { emoji: "👋", cmd: "goodbye" },
-  { emoji: "📌", cmd: "rules" },
-  { emoji: "🚨", cmd: "report" },
-  { emoji: "💤", cmd: "afk" },
-  { emoji: "🚫", cmd: "kick" },
-  { emoji: "🚫", cmd: "k" },
-  { emoji: "🚫", cmd: "kickall" },
-  { emoji: "📣", cmd: "tagall" },
-  { emoji: "📣", cmd: "tg" },
-  { emoji: "🛡️", cmd: "antidelete" },
-  { emoji: "🛡️", cmd: "ad" },
-  { emoji: "🔗", cmd: "antilink" },
-  { emoji: "🔗", cmd: "al" },
-  { emoji: "🔒", cmd: "on" },
-  { emoji: "🔓", cmd: "off" },
-  { emoji: "🎲", cmd: "dice" },
-  { emoji: "🪙", cmd: "coin" },
-  { emoji: "🎯", cmd: "roll" },
-  { emoji: "✊", cmd: "rps" },
-  { emoji: "🎱", cmd: "8ball" },
-  { emoji: "📊", cmd: "poll" },
-  { emoji: "🎯", cmd: "pick" },
-  { emoji: "💘", cmd: "ship" },
-  { emoji: "⭐", cmd: "rate" },
-  { emoji: "💡", cmd: "fact" },
-  { emoji: "😄", cmd: "joke" },
-  { emoji: "🔥", cmd: "motivate" },
-  { emoji: "🌸", cmd: "compliment" },
-  { emoji: "🔥", cmd: "roast" },
-  { emoji: "❤️", cmd: "love" },
-  { emoji: "🧠", cmd: "iq" },
-  { emoji: "✨", cmd: "vibe" },
-  { emoji: "🖋️", cmd: "shayari" },
-  { emoji: "🎨", cmd: "sticker" },
-  { emoji: "🎨", cmd: "s" },
-  { emoji: "🔊", cmd: "vsticker" },
-  { emoji: "🔊", cmd: "vs" },
-  { emoji: "🔊", cmd: "v" },
-  { emoji: "🎧", cmd: "mp3" },
-  { emoji: "👁️", cmd: "vv" },
-  { emoji: "🎵", cmd: "play" },
-  { emoji: "🎵", cmd: "p" },
-  { emoji: "🎶", cmd: "song" },
-  { emoji: "🎬", cmd: "movie" },
-  { emoji: "🎵", cmd: "tiktok" },
-  { emoji: "▶️", cmd: "yt" },
-  { emoji: "📸", cmd: "ig" },
-  { emoji: "🌤️", cmd: "weather" },
-  { emoji: "📚", cmd: "wiki" },
-  { emoji: "🌐", cmd: "translate" },
-  { emoji: "🔗", cmd: "short" },
-  { emoji: "⚙️", cmd: "mode" },
-  { emoji: "⚙️", cmd: "md" },
-  { emoji: "👾", cmd: "hack" },
-  { emoji: "👾", cmd: "dh" },
-  { emoji: "📊", cmd: "status" },
-  { emoji: "🔧", cmd: "fix" },
-  { emoji: "🔐", cmd: "pair" },
-  { emoji: "📄", cmd: "getfile" },
-  { emoji: "🗑️", cmd: "delfile" },
-];
-
 const FUN_FACTS = [
   "Honey never spoils and can remain edible for thousands of years.",
   "Octopuses have three hearts and nine brains.",
@@ -498,7 +394,7 @@ const SHAYARI_LIST = [
 ];
 
 function getMenuCommandCount() {
-  return MENU_COMMAND_ENTRIES.length;
+  return ALL_100_COMMANDS?.length || 100;
 }
 
 process.on("uncaughtException", (err) => {
@@ -626,14 +522,6 @@ function formatUptimeReadable(ms) {
   return `${h}h ${m}m ${s}s`;
 }
 
-function formatMenuSection(title, cmds, prefixVal) {
-  return [
-    `------- [ ${title} ] -------`,
-    ...cmds.map((item) => `| ${item.emoji} ${prefixVal}${item.cmd}`),
-    "",
-  ];
-}
-
 function getChannelJid() {
   return config.channelJid || process.env.CHANNEL_JID || DEFAULT_CHANNEL_JID;
 }
@@ -646,17 +534,13 @@ function getDpUrl() {
   return config.officialDpUrl || process.env.OFFICIAL_DP_URL || DEFAULT_DP_URL;
 }
 
-function buildStyledBotMenu(state) {
+function buildCleanMenuCardText(state) {
   const botTitle = (state?.botName || config.botName || "Shahzad Zakhmi 007").toUpperCase();
   const ownerTitle = (state?.ownerName || config.ownerName || "Shahzad MD").toUpperCase();
   const modeVal = getBotMode().toLowerCase();
   const prefixVal = state?.prefix || ".";
-  const cmdCount = getMenuCommandCount();
   const uptimeStr = formatUptimeReadable(Date.now() - startTime);
   const channelUrl = getChannelUrl();
-
-  const byName = new Map(MENU_COMMAND_ENTRIES.map((x) => [x.cmd, x]));
-  const pick = (names) => names.map((n) => byName.get(n)).filter(Boolean);
 
   return [
     `*${botTitle}*`,
@@ -665,115 +549,31 @@ function buildStyledBotMenu(state) {
     `| *BOT NAME* : ${botTitle}`,
     `| *OWNER*    : ${ownerTitle}`,
     `| *UPTIME*   : ${uptimeStr}`,
-    `| *CMDS*     : ${cmdCount}`,
     `| *MODE*     : ${modeVal}`,
     `| *PREFIX*   : ${prefixVal}`,
-    "",
-    ...formatMenuSection(
-      "1. GENERAL & TEXT TOOLS",
-      pick([
-        "menu",
-        "m",
-        "owner",
-        "me",
-        "alive",
-        "runtime",
-        "jid",
-        "ping",
-        "time",
-        "info",
-        "quote",
-        "say",
-        "calc",
-        "reverse",
-        "flip",
-        "upper",
-        "lower",
-        "length",
-        "countdown",
-        "delete",
-        "dp",
-        "toimg",
-        "getpp",
-        "tts",
-        "react",
-        "qr",
-        "password",
-        "define",
-        "short",
-      ]),
-      prefixVal
-    ),
-    ...formatMenuSection(
-      "2. GROUP MANAGEMENT",
-      pick([
-        "admins",
-        "tagadmin",
-        "hidetag",
-        "ht",
-        "warn",
-        "warns",
-        "resetwarn",
-        "purgewarns",
-        "promote",
-        "demote",
-        "gname",
-        "gdesc",
-        "invite",
-        "lock",
-        "unlock",
-        "welcome",
-        "goodbye",
-        "rules",
-        "report",
-        "afk",
-        "kick",
-        "k",
-        "kickall",
-        "tagall",
-        "tg",
-        "antidelete",
-        "ad",
-        "antilink",
-        "al",
-        "on",
-        "off",
-      ]),
-      prefixVal
-    ),
-    ...formatMenuSection(
-      "3. FUN & ENGAGEMENT",
-      pick([
-        "dice",
-        "coin",
-        "roll",
-        "rps",
-        "8ball",
-        "poll",
-        "pick",
-        "ship",
-        "rate",
-        "fact",
-        "joke",
-        "motivate",
-        "compliment",
-        "roast",
-        "love",
-        "iq",
-        "vibe",
-        "shayari",
-      ]),
-      prefixVal
-    ),
-    ...formatMenuSection("4. MEDIA & STICKERS", pick(["sticker", "s", "vsticker", "vs", "v", "mp3", "vv"]), prefixVal),
-    ...formatMenuSection(
-      "5. DOWNLOADERS & ONLINE",
-      pick(["play", "p", "song", "movie", "tiktok", "yt", "ig", "weather", "wiki", "translate", "short"]),
-      prefixVal
-    ),
-    ...formatMenuSection("6. SYSTEM & PAIR", pick(["mode", "md", "hack", "dh", "status", "fix", "pair", "getfile", "delfile"]), prefixVal),
-    `*CHANNEL* : ${channelUrl}`,
     "-------------------------------------------------",
+    `Tap the button or send ${prefixVal}allcmds to view all commands.`,
+    `*CHANNEL* : ${channelUrl}`,
+  ].join("\n");
+}
+
+function buildFullCommandsListText(state) {
+  const prefixVal = state?.prefix || ".";
+  const botTitle = (state?.botName || config.botName || "Shahzad Zakhmi 007").toUpperCase();
+  return [
+    `*${botTitle} — ALL COMMANDS*`,
+    "",
+    "*1. GENERAL & TEXT:*",
+    `${prefixVal}menu, ${prefixVal}owner, ${prefixVal}me, ${prefixVal}alive, ${prefixVal}ping, ${prefixVal}time, ${prefixVal}info, ${prefixVal}quote, ${prefixVal}say, ${prefixVal}calc, ${prefixVal}reverse, ${prefixVal}flip, ${prefixVal}upper, ${prefixVal}lower, ${prefixVal}len, ${prefixVal}countdown, ${prefixVal}del, ${prefixVal}dp, ${prefixVal}toimg, ${prefixVal}password, ${prefixVal}define, ${prefixVal}short`,
+    "",
+    "*2. GROUP MANAGEMENT:*",
+    `${prefixVal}tagall, ${prefixVal}hidetag, ${prefixVal}admins, ${prefixVal}tagadmin, ${prefixVal}warn, ${prefixVal}warns, ${prefixVal}resetwarn, ${prefixVal}purgewarns, ${prefixVal}promote, ${prefixVal}demote, ${prefixVal}gname, ${prefixVal}gdesc, ${prefixVal}invite, ${prefixVal}lock, ${prefixVal}unlock, ${prefixVal}welcome, ${prefixVal}goodbye, ${prefixVal}rules, ${prefixVal}report, ${prefixVal}afk, ${prefixVal}kick, ${prefixVal}on, ${prefixVal}off, ${prefixVal}antilink`,
+    "",
+    "*3. FUN & ENGAGEMENT:*",
+    `${prefixVal}dice, ${prefixVal}coin, ${prefixVal}roll, ${prefixVal}rps, ${prefixVal}8ball, ${prefixVal}poll, ${prefixVal}pick, ${prefixVal}ship, ${prefixVal}rate, ${prefixVal}fact, ${prefixVal}joke, ${prefixVal}motivate, ${prefixVal}compliment, ${prefixVal}roast, ${prefixVal}love, ${prefixVal}iq, ${prefixVal}vibe, ${prefixVal}shayari`,
+    "",
+    "*4. MEDIA, MOVIES & SYSTEM:*",
+    `${prefixVal}s, ${prefixVal}vs, ${prefixVal}as, ${prefixVal}mp3, ${prefixVal}vv, ${prefixVal}play, ${prefixVal}song, ${prefixVal}movie, ${prefixVal}mode, ${prefixVal}hack, ${prefixVal}pair`,
   ].join("\n");
 }
 
@@ -825,6 +625,27 @@ function parseCommand(rawText, prefix = store.getState().prefix || ".") {
   return { command, rawCmd, args, rawArgs, raw: trimmed };
 }
 
+function extractInteractiveText(msg) {
+  const m = unwrapMsg(msg?.message);
+  if (!m) return "";
+  if (m.buttonsResponseMessage?.selectedButtonId) {
+    return String(m.buttonsResponseMessage.selectedButtonId);
+  }
+  if (m.templateButtonReplyMessage?.selectedId) {
+    return String(m.templateButtonReplyMessage.selectedId);
+  }
+  if (m.listResponseMessage?.singleSelectReply?.selectedRowId) {
+    return String(m.listResponseMessage.singleSelectReply.selectedRowId);
+  }
+  if (m.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson) {
+    try {
+      const parsed = JSON.parse(m.interactiveResponseMessage.nativeFlowResponseMessage.paramsJson);
+      if (parsed?.id) return String(parsed.id);
+    } catch {}
+  }
+  return "";
+}
+
 function extractQuotedText(quotedMsgObj) {
   if (!quotedMsgObj || typeof quotedMsgObj !== "object") return "";
   const m = unwrapMsg(quotedMsgObj);
@@ -835,6 +656,30 @@ function extractQuotedText(quotedMsgObj) {
       m.videoMessage?.caption ||
       ""
   ).trim();
+}
+
+function hasViewOnceFlag(msgObj) {
+  const all = [
+    msgObj,
+    msgObj?.ephemeralMessage?.message,
+    msgObj?.viewOnceMessage?.message,
+    msgObj?.viewOnceMessageV2?.message,
+    msgObj?.viewOnceMessageV2Extension?.message,
+  ].filter(Boolean);
+
+  for (const node of all) {
+    if (
+      node?.viewOnceMessage ||
+      node?.viewOnceMessageV2 ||
+      node?.viewOnceMessageV2Extension ||
+      node?.imageMessage?.viewOnce ||
+      node?.videoMessage?.viewOnce ||
+      node?.audioMessage?.viewOnce
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function extractTextAndMedia(msg) {
@@ -848,6 +693,8 @@ function extractTextAndMedia(msg) {
     m.videoMessage?.contextInfo ||
     m.audioMessage?.contextInfo ||
     m.stickerMessage?.contextInfo ||
+    m.buttonsResponseMessage?.contextInfo ||
+    m.interactiveResponseMessage?.contextInfo ||
     rawM.extendedTextMessage?.contextInfo ||
     rawM.imageMessage?.contextInfo ||
     rawM.videoMessage?.contextInfo ||
@@ -859,10 +706,7 @@ function extractTextAndMedia(msg) {
     ? {
         key: {
           remoteJid: msg.key.remoteJid,
-          fromMe: Boolean(
-            contextInfo.participant &&
-              normalizeJidUser(contextInfo.participant) === normalizeJidUser(msg.key.participant || "")
-          ),
+          fromMe: false,
           id: contextInfo.stanzaId,
           participant: contextInfo.participant,
         },
@@ -872,6 +716,7 @@ function extractTextAndMedia(msg) {
     : null;
 
   const text =
+    extractInteractiveText(msg) ||
     m.conversation ||
     m.extendedTextMessage?.text ||
     m.imageMessage?.caption ||
@@ -1153,7 +998,7 @@ async function processMediaCommand(sock, chatId, msg, result) {
   if (!downloaded || !downloaded.buffer?.length) {
     await sock.sendMessage(
       chatId,
-      { text: "Reply to a photo, video, or audio with `.s` or `.vs`." },
+      { text: "Reply to a photo, video, or audio with `.s`, `.vs`, or `.as`." },
       { quoted: msg }
     );
     return;
@@ -1176,7 +1021,16 @@ async function processMediaCommand(sock, chatId, msg, result) {
     }
 
     const stickerBuf = await buildStickerBuffer(downloaded.buffer, effectiveKind);
-    await sock.sendMessage(chatId, { sticker: stickerBuf, mimetype: "image/webp" }, { quoted: msg });
+    await sock.sendMessage(
+      chatId,
+      {
+        sticker: stickerBuf,
+        mimetype: "image/webp",
+        packname: "SHAHZAD ZAKHMI 007",
+        author: "SHAHZAD MD",
+      },
+      { quoted: msg }
+    );
   } catch (err) {
     await sock.sendMessage(
       chatId,
@@ -1203,22 +1057,72 @@ async function sendLocalAudioFile(sock, chatId, fileName, msg, ptt = false) {
 }
 
 async function sendSingleMenuReply(sock, chatId, msg, state) {
-  const menuText = buildStyledBotMenu(state);
+  const menuText = buildCleanMenuCardText(state);
   const ctx = buildForwardedChannelContext();
   const dpUrl = getDpUrl();
+  const prefixVal = state?.prefix || ".";
+
+  const buttonPayload = {
+    text: menuText,
+    footer: `${state?.botName || "Shahzad Zakhmi 007"} • Tap to open commands`,
+    buttons: [
+      {
+        buttonId: `${prefixVal}allcmds`,
+        buttonText: { displayText: "📜 All Commands" },
+        type: 1,
+      },
+      {
+        buttonId: `${prefixVal}owner`,
+        buttonText: { displayText: "👑 Owner" },
+        type: 1,
+      },
+    ],
+    headerType: 1,
+    contextInfo: ctx,
+  };
+
+  let sentMain = false;
   if (dpUrl) {
-    await sock
+    sentMain = await sock
       .sendMessage(
         chatId,
-        { image: { url: dpUrl }, caption: menuText, contextInfo: ctx },
+        {
+          image: { url: dpUrl },
+          caption: menuText,
+          footer: `${state?.botName || "Shahzad Zakhmi 007"} • Send ${prefixVal}allcmds for commands`,
+          buttons: buttonPayload.buttons,
+          headerType: 4,
+          contextInfo: ctx,
+        },
         { quoted: msg }
       )
-      .catch(async () => {
-        await sock.sendMessage(chatId, { text: menuText, contextInfo: ctx }, { quoted: msg });
-      });
-  } else {
-    await sock.sendMessage(chatId, { text: menuText, contextInfo: ctx }, { quoted: msg });
+      .then(() => true)
+      .catch(() => false);
   }
+
+  if (!sentMain) {
+    sentMain = await sock
+      .sendMessage(chatId, buttonPayload, { quoted: msg })
+      .then(() => true)
+      .catch(() => false);
+  }
+
+  if (!sentMain) {
+    if (dpUrl) {
+      await sock
+        .sendMessage(
+          chatId,
+          { image: { url: dpUrl }, caption: menuText, contextInfo: ctx },
+          { quoted: msg }
+        )
+        .catch(async () => {
+          await sock.sendMessage(chatId, { text: menuText, contextInfo: ctx }, { quoted: msg });
+        });
+    } else {
+      await sock.sendMessage(chatId, { text: menuText, contextInfo: ctx }, { quoted: msg });
+    }
+  }
+
   await sendLocalAudioFile(sock, chatId, MENU_AUDIO, msg, false);
 }
 
@@ -1332,6 +1236,14 @@ async function attachSocketEvents(sock, cleanNumber) {
           msg.message.protocolMessage
         )
           continue;
+
+        if (hasViewOnceFlag(msg.message)) {
+          recentViewOnceByChat.set(chatId, {
+            key: msg.key,
+            message: msg.message,
+            ts: Date.now(),
+          });
+        }
 
         const state = store.getState();
         const isGroup = chatId.endsWith("@g.us");
@@ -1463,6 +1375,15 @@ async function attachSocketEvents(sock, cleanNumber) {
             msg.key,
             COMMAND_REACTIONS[parsedDirect.command] || "⚡"
           );
+
+          if (parsedDirect.command === "allcmds") {
+            await sock.sendMessage(
+              chatId,
+              { text: buildFullCommandsListText(state) },
+              { quoted: msg }
+            );
+            continue;
+          }
 
           if (parsedDirect.command === "dp") {
             const targetJid =
@@ -2516,7 +2437,13 @@ async function attachSocketEvents(sock, cleanNumber) {
           }
 
           if (parsedDirect.command === "vv") {
-            await revealViewOnce(sock, chatId, msg, quotedMsg || getQuotedFromMsg(msg));
+            await revealViewOnce(
+              sock,
+              chatId,
+              msg,
+              quotedMsg || getQuotedFromMsg(msg),
+              recentViewOnceByChat
+            );
             continue;
           }
 
