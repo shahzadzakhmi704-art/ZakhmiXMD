@@ -118,7 +118,7 @@ function unwrapMsg(msgObj, seen = new Set()) {
 }
 
 function collectAllNestedMessages(obj, out = [], depth = 0, seen = new Set()) {
-  if (!obj || typeof obj !== "object" || depth > 20 || seen.has(obj)) return out;
+  if (!obj || typeof obj !== "object" || depth > 24 || seen.has(obj)) return out;
   seen.add(obj);
   out.push(obj);
   for (const val of Object.values(obj)) {
@@ -155,6 +155,13 @@ function getQuotedFromMsg(msg) {
     }
   }
   return null;
+}
+
+function hasAnyMediaNode(msgObj) {
+  if (!msgObj || typeof msgObj !== "object") return false;
+  const nodes = collectAllNestedMessages(msgObj);
+  const props = ["imageMessage", "videoMessage", "audioMessage", "stickerMessage", "documentMessage"];
+  return nodes.some((n) => props.some((p) => n && typeof n[p] === "object" && n[p] !== null));
 }
 
 async function downloadMediaFromMsg(msgObj, keyInfo = null) {
@@ -268,13 +275,11 @@ async function revealViewOnce(sock, chatId, msg, quotedMsg, recentViewOnceStore 
     if (recentViewOnceStore instanceof Map) {
       const chatEntry = recentViewOnceStore.get(chatId);
       if (chatEntry) {
-        candidates = Array.isArray(chatEntry) ? chatEntry : [chatEntry];
+        candidates = Array.isArray(chatEntry) ? [...chatEntry] : [chatEntry];
       }
-      if (candidates.length === 0) {
-        for (const [, val] of recentViewOnceStore.entries()) {
-          if (Array.isArray(val)) candidates.push(...val);
-          else if (val) candidates.push(val);
-        }
+      for (const [, val] of recentViewOnceStore.entries()) {
+        if (Array.isArray(val)) candidates.push(...val);
+        else if (val) candidates.push(val);
       }
     } else if (typeof recentViewOnceStore.get === "function") {
       const single = recentViewOnceStore.get(chatId);
@@ -303,7 +308,7 @@ async function revealViewOnce(sock, chatId, msg, quotedMsg, recentViewOnceStore 
     await sock.sendMessage(
       chatId,
       {
-        text: "Reply directly to a View Once photo, video, or voice note with `.vv` or `.viewone`.",
+        text: "View Once media could not be read. Reply directly to a View Once photo, video, or voice note with `.vv` or `.viewone`.",
       },
       { quoted: msg }
     );
@@ -433,9 +438,10 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
 
   for (const qTerm of queriesToTry) {
     const urls = [
-      `https://itunes.apple.com/search?term=${encodeURIComponent(qTerm)}&media=movie&entity=movie&limit=20`,
-      `https://itunes.apple.com/search?term=${encodeURIComponent(qTerm)}&country=IN&media=movie&entity=movie&limit=20`,
-      `https://itunes.apple.com/search?term=${encodeURIComponent(qTerm)}&country=GB&media=movie&entity=movie&limit=20`,
+      `https://itunes.apple.com/search?term=${encodeURIComponent(qTerm)}&media=movie&entity=movie&limit=25`,
+      `https://itunes.apple.com/search?term=${encodeURIComponent(qTerm)}&country=IN&media=movie&entity=movie&limit=25`,
+      `https://itunes.apple.com/search?term=${encodeURIComponent(qTerm)}&country=GB&media=movie&entity=movie&limit=25`,
+      `https://itunes.apple.com/search?term=${encodeURIComponent(qTerm)}&country=US&media=movie&entity=movie&limit=25`,
     ];
 
     for (const url of urls) {
@@ -456,7 +462,7 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
     }
   }
 
-  if (bestItem && bestScore >= 15) {
+  if (bestItem && bestScore >= 10) {
     const title = bestItem.trackName || bestItem.collectionName;
     const director = bestItem.artistName || "N/A";
     const year = bestItem.releaseDate ? String(bestItem.releaseDate).slice(0, 4) : "N/A";
@@ -489,7 +495,7 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
   }
 
   try {
-    const searchCandidates = [`${cleanQuery} film`, `${cleanQuery} movie`, cleanQuery];
+    const searchCandidates = [cleanQuery, `${cleanQuery} film`, `${cleanQuery} movie`];
     for (const term of searchCandidates) {
       const wikiResp = await fetch(
         `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(term)}`
@@ -521,12 +527,50 @@ async function searchMovieInfo(sock, chatId, msg, rawArgs = "") {
     }
   } catch {}
 
+  try {
+    const wpSearchResp = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+        `${cleanQuery} film`
+      )}&format=json&origin=*`
+    );
+    if (wpSearchResp.ok) {
+      const wpSearchJson = await wpSearchResp.json();
+      const firstHit = wpSearchJson?.query?.search?.[0];
+      if (firstHit?.title) {
+        const sumResp = await fetch(
+          `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(firstHit.title)}`
+        );
+        if (sumResp.ok) {
+          const sumJson = await sumResp.json();
+          if (sumJson?.extract) {
+            const caption = [
+              `*MOVIE — ${String(sumJson.title || firstHit.title).toUpperCase()}*`,
+              "",
+              sumJson.extract,
+            ].join("\n");
+            const thumb = sumJson?.thumbnail?.source || "";
+            if (thumb) {
+              await sock
+                .sendMessage(chatId, { image: { url: thumb }, caption }, { quoted: msg })
+                .catch(async () => {
+                  await sock.sendMessage(chatId, { text: caption }, { quoted: msg });
+                });
+            } else {
+              await sock.sendMessage(chatId, { text: caption }, { quoted: msg });
+            }
+            return true;
+          }
+        }
+      }
+    }
+  } catch {}
+
   await sock.sendMessage(
     chatId,
     {
       text: [
         `*MOVIE: ${query}*`,
-        "*Status:* Movie not found. Try full title like `.movie Pushpa: The Rise` or `.movie Jawan`.",
+        "*Status:* Could not fetch movie details right now. Try `.movie Pushpa: The Rise` or `.movie Jawan`.",
       ].join("\n"),
     },
     { quoted: msg }
@@ -548,9 +592,8 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
         text: [
           "*SOUND / VIDEO STICKER (`.vs` / `.sts`)*",
           "",
-          "1. Reply to a *video* with `.vs` -> creates animated sticker + voice audio.",
-          "2. Reply to a *photo or sticker* with `.vs` or `.sts` -> creates sticker.",
-          "3. Reply to an *audio / voice note* with `.vs` -> converts voice note.",
+          "Reply to a *video*, *photo*, *sticker*, or *audio* with `.vs`.",
+          "If media did not download, resend the video/photo directly and reply with `.vs`.",
         ].join("\n"),
       },
       { quoted: msg }
@@ -580,7 +623,7 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
   if (!sent) {
     await sock.sendMessage(
       chatId,
-      { text: "Failed to create sticker or audio from this media." },
+      { text: "Could not build sticker/audio from this media. Check `ffmpeg` on server." },
       { quoted: msg }
     );
   }
@@ -690,6 +733,7 @@ async function simulatedHackScan(sock, chatId, msg, rawArgs = "", quotedMsg = nu
 module.exports = {
   unwrapMsg,
   getQuotedFromMsg,
+  hasAnyMediaNode,
   downloadMediaFromMsg,
   stickerToImage,
   revealViewOnce,
