@@ -95,27 +95,35 @@ async function sendLocalMediaFile(sock, chatId, msg, fileName, forcePtt = false)
   return true;
 }
 
-function unwrapMsg(msgObj) {
-  if (!msgObj || typeof msgObj !== "object") return msgObj;
-  if (msgObj.viewOnceMessageV2?.message) return unwrapMsg(msgObj.viewOnceMessageV2.message);
-  if (msgObj.viewOnceMessageV2Extension?.message)
-    return unwrapMsg(msgObj.viewOnceMessageV2Extension.message);
-  if (msgObj.viewOnceMessage?.message) return unwrapMsg(msgObj.viewOnceMessage.message);
-  if (msgObj.ephemeralMessage?.message) return unwrapMsg(msgObj.ephemeralMessage.message);
-  if (msgObj.documentWithCaptionMessage?.message)
-    return unwrapMsg(msgObj.documentWithCaptionMessage.message);
-  if (msgObj.associatedChildMessage?.message)
-    return unwrapMsg(msgObj.associatedChildMessage.message);
-  if (msgObj.editedMessage?.message) return unwrapMsg(msgObj.editedMessage.message);
+function unwrapMsg(msgObj, seen = new Set()) {
+  if (!msgObj || typeof msgObj !== "object" || seen.has(msgObj)) return msgObj;
+  seen.add(msgObj);
+
+  const wrappers = [
+    "viewOnceMessageV2",
+    "viewOnceMessageV2Extension",
+    "viewOnceMessage",
+    "ephemeralMessage",
+    "documentWithCaptionMessage",
+    "associatedChildMessage",
+    "editedMessage",
+  ];
+
+  for (const key of wrappers) {
+    if (msgObj[key]?.message && typeof msgObj[key].message === "object") {
+      return unwrapMsg(msgObj[key].message, seen);
+    }
+  }
   return msgObj;
 }
 
-function collectAllNestedMessages(obj, out = [], depth = 0) {
-  if (!obj || typeof obj !== "object" || depth > 16) return out;
+function collectAllNestedMessages(obj, out = [], depth = 0, seen = new Set()) {
+  if (!obj || typeof obj !== "object" || depth > 20 || seen.has(obj)) return out;
+  seen.add(obj);
   out.push(obj);
   for (const val of Object.values(obj)) {
     if (val && typeof val === "object") {
-      collectAllNestedMessages(val, out, depth + 1);
+      collectAllNestedMessages(val, out, depth + 1, seen);
     }
   }
   return out;
@@ -131,16 +139,18 @@ function getQuotedFromMsg(msg) {
   const allNodes = collectAllNestedMessages(raw);
   for (const node of allNodes) {
     const ctx = node?.contextInfo;
-    if (ctx && ctx.quotedMessage) {
+    if (ctx && ctx.quotedMessage && typeof ctx.quotedMessage === "object") {
+      const unwrapped = unwrapMsg(ctx.quotedMessage);
       return {
         key: {
-          remoteJid: msg.key.remoteJid,
+          remoteJid: msg.key?.remoteJid,
           fromMe: false,
-          id: ctx.stanzaId || msg.key.id,
-          participant: ctx.participant || msg.key.participant,
+          id: ctx.stanzaId || msg.key?.id,
+          participant: ctx.participant || msg.key?.participant,
         },
-        message: unwrapMsg(ctx.quotedMessage),
+        message: unwrapped,
         rawQuotedMessage: ctx.quotedMessage,
+        stanzaId: ctx.stanzaId || "",
       };
     }
   }
@@ -237,7 +247,12 @@ async function stickerToImage(sock, chatId, msg, quotedMsg) {
 
 async function revealViewOnce(sock, chatId, msg, quotedMsg, recentViewOnceStore = null) {
   const q = quotedMsg || getQuotedFromMsg(msg);
-  const sources = [q?.rawQuotedMessage, q?.message, msg?.message].filter(Boolean);
+  const sources = [
+    q?.rawQuotedMessage,
+    q?.message,
+    msg?.message,
+    unwrapMsg(msg?.message),
+  ].filter(Boolean);
 
   let found = null;
   for (const src of sources) {
@@ -248,12 +263,38 @@ async function revealViewOnce(sock, chatId, msg, quotedMsg, recentViewOnceStore 
     }
   }
 
-  if (!found && recentViewOnceStore && typeof recentViewOnceStore.get === "function") {
-    const fallbackItem = recentViewOnceStore.get(chatId);
-    if (fallbackItem) {
-      const dl = await downloadMediaFromMsg(fallbackItem.message, fallbackItem.key);
+  if (!found && recentViewOnceStore) {
+    let candidates = [];
+    if (recentViewOnceStore instanceof Map) {
+      const chatEntry = recentViewOnceStore.get(chatId);
+      if (chatEntry) {
+        candidates = Array.isArray(chatEntry) ? chatEntry : [chatEntry];
+      }
+      if (candidates.length === 0) {
+        for (const [, val] of recentViewOnceStore.entries()) {
+          if (Array.isArray(val)) candidates.push(...val);
+          else if (val) candidates.push(val);
+        }
+      }
+    } else if (typeof recentViewOnceStore.get === "function") {
+      const single = recentViewOnceStore.get(chatId);
+      if (single) candidates = [single];
+    }
+
+    if (q?.stanzaId) {
+      candidates.sort((a, b) => {
+        const aMatch = a?.key?.id === q.stanzaId ? 1 : 0;
+        const bMatch = b?.key?.id === q.stanzaId ? 1 : 0;
+        return bMatch - aMatch;
+      });
+    }
+
+    for (const item of candidates) {
+      if (!item?.message) continue;
+      const dl = await downloadMediaFromMsg(item.message, item.key || q?.key || msg?.key);
       if (dl && dl.buffer && dl.buffer.length > 32) {
         found = dl;
+        break;
       }
     }
   }
@@ -261,7 +302,9 @@ async function revealViewOnce(sock, chatId, msg, quotedMsg, recentViewOnceStore 
   if (!found) {
     await sock.sendMessage(
       chatId,
-      { text: "Reply directly to a View Once photo, video, or voice note with `.vv`." },
+      {
+        text: "Reply directly to a View Once photo, video, or voice note with `.vv` or `.viewone`.",
+      },
       { quoted: msg }
     );
     return true;
@@ -503,10 +546,10 @@ async function voiceStickerPack(sock, chatId, msg, quotedMsg) {
       chatId,
       {
         text: [
-          "*SOUND / VIDEO STICKER (`.vs`)*",
+          "*SOUND / VIDEO STICKER (`.vs` / `.sts`)*",
           "",
           "1. Reply to a *video* with `.vs` -> creates animated sticker + voice audio.",
-          "2. Reply to a *photo or sticker* with `.vs` -> creates sticker.",
+          "2. Reply to a *photo or sticker* with `.vs` or `.sts` -> creates sticker.",
           "3. Reply to an *audio / voice note* with `.vs` -> converts voice note.",
         ].join("\n"),
       },
@@ -589,7 +632,7 @@ async function simulatedHackScan(sock, chatId, msg, rawArgs = "", quotedMsg = nu
         "*SHAHZAD ZAKHMI HEAVY TERMINAL v9.9*",
         "----------------------------------------",
         `*Target:* ${targetLabel}`,
-        `*Progress:* \`[${bar}]${pct}%\``,
+        `*Progress:* \`[${bar}] ${pct}%\``,
         "----------------------------------------",
         "```",
         scrollTape,
