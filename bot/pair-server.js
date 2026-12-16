@@ -2,72 +2,94 @@ const express = require("express");
 const cors = require("cors");
 const config = require("./src/config");
 const {
+  startBot,
   requestRealWhatsAppPairingCode,
   getConnectedSessionCount,
+  getSessionStatus,
 } = require("./src/index");
 
 const app = express();
-const PORT = process.env.PORT || config.port || 8080;
 
 app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "1mb" }));
 
-app.get("/health", (req, res) => {
+function isAuthorized(req) {
+  if (!config.pairApiKey) return true;
+  const headerKey =
+    req.headers["x-api-key"] ||
+    req.headers["authorization"]?.replace(/^Bearer\s+/i, "") ||
+    "";
+  return headerKey === config.pairApiKey;
+}
+
+app.get("/health", (_req, res) => {
   res.json({
     ok: true,
-    bot: config.botName,
+    botName: config.botName,
+    version: config.version,
+    channelJid: config.channelJid,
+    officialChannelUrl: config.officialChannelUrl,
+    connectedSessions: getConnectedSessionCount(),
+  });
+});
+
+app.get("/api/session/status", (req, res) => {
+  if (!isAuthorized(req)) {
+    return res.status(401).json({ success: false, message: "Unauthorized request." });
+  }
+  const phone = String(req.query?.phone || "").replace(/[^0-9]/g, "").trim();
+  if (!phone) {
+    return res.status(400).json({ success: false, message: "Phone query parameter is required." });
+  }
+  const session = getSessionStatus(phone);
+  return res.json({
+    success: true,
+    phone,
+    session,
     connectedSessions: getConnectedSessionCount(),
   });
 });
 
 app.post("/api/pair", async (req, res) => {
-  try {
-    if (config.pairApiKey) {
-      const key = String(req.headers["x-api-key"] || "");
-      if (key !== config.pairApiKey) {
-        return res.status(401).json({ success: false, message: "Invalid API key." });
-      }
-    }
+  if (!isAuthorized(req)) {
+    return res.status(401).json({ success: false, message: "Unauthorized pairing request." });
+  }
 
-    const phone = String(req.body?.phoneNumber || req.body?.phone || "").replace(/[^0-9]/g, "");
-    if (phone.length < 8 || phone.length > 15) {
+  try {
+    const rawPhone = req.body?.phone || req.body?.phoneNumber || "";
+    const cleanPhone = String(rawPhone).replace(/[^0-9]/g, "").trim();
+    if (cleanPhone.length < 8 || cleanPhone.length > 15) {
       return res.status(400).json({
         success: false,
-        message: "Please enter a valid WhatsApp number with country code (8 to 15 digits).",
+        message: "Please provide a valid phone number with country code.",
       });
     }
 
-    const code = await requestRealWhatsAppPairingCode(phone);
-    if (code === "ALREADY_CONNECTED") {
-      return res.json({
-        success: true,
-        alreadyLinked: true,
-        pairingCode: null,
-        code: "CONNECTED",
-        message: "This number is already paired and connected.",
-      });
-    }
+    const code = await requestRealWhatsAppPairingCode(cleanPhone);
+    const session = getSessionStatus(cleanPhone);
 
     return res.json({
       success: true,
-      alreadyLinked: false,
-      pairingCode: code,
+      phone: cleanPhone,
       code,
-      message: "Pairing code generated from WhatsApp socket.",
+      pairingCode: code,
+      session,
+      connectedSessions: getConnectedSessionCount(),
     });
   } catch (err) {
-    return res.status(400).json({
+    return res.status(500).json({
       success: false,
-      message: err.message || "Could not generate pairing code.",
+      message: err?.message || "Failed to generate WhatsApp pairing code.",
     });
   }
 });
 
-if (require.main === module) {
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Pair server running on port ${PORT}`);
+const port = config.port || 8080;
+app.listen(port, () => {
+  console.log(`${config.botName} pairing server listening on port ${port}`);
+  startBot().catch((err) => {
+    console.error("Bot startup warning:", err?.message || err);
   });
-}
+});
 
 module.exports = app;
