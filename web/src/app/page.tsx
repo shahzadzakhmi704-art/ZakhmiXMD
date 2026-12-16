@@ -9,6 +9,8 @@ interface SessionStatus {
   lastError?: string | null;
 }
 
+const OFFICIAL_CHANNEL_URL = "https://whatsapp.com/channel/0029Vb9kgmeld7nQ2BCcte22";
+
 export default function HomePage() {
   const [countryCode, setCountryCode] = useState("92");
   const [phoneInput, setPhoneInput] = useState("");
@@ -152,6 +154,18 @@ export default function HomePage() {
 
         {statusMessage && <div className="mt-2 text-xs text-green-300">{statusMessage}</div>}
         {errorMessage && <div className="mt-2 text-xs text-red-400">{errorMessage}</div>}
+
+        <div className="mt-4 pt-3 border-t border-green-500/20 text-xs text-green-200/80">
+          Official Channel:{" "}
+          <a
+            href={OFFICIAL_CHANNEL_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="underline text-green-400"
+          >
+            {OFFICIAL_CHANNEL_URL}
+          </a>
+        </div>
       </div>
     </main>
   );
