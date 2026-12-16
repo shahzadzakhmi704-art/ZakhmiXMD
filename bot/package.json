@@ -1,4 +1,5 @@
-name": "zakhmi-xmd-bot",
+{
+  "name": "zakhmi-xmd-bot",
   "version": "007.1.0",
   "description": "Shahzad Zakhmi 007 WhatsApp Bot and Pairing Server",
   "main": "src/index.js",
