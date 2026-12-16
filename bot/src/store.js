@@ -2,142 +2,154 @@ const fs = require("fs");
 const path = require("path");
 const config = require("./config");
 
+const DEFAULT_STATE = Object.freeze({
+  mode: config.defaultMode,
+  prefix: config.prefix,
+  botName: config.botName,
+  ownerName: config.ownerName,
+  groups: {},
+  warnings: {},
+  toggles: {},
+  updatedAt: Date.now(),
+});
+
 class PersistentStore {
-  constructor(filePath) {
-    this.filePath =
-      filePath ||
-      process.env.STORE_FILE_PATH ||
-      path.join(process.cwd(), "sessions", "store.json");
-
+  constructor(filePath = path.join(config.dataDir, "state.json")) {
+    this.filePath = path.resolve(filePath);
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    this.state = this._loadInitialState();
+    this.state = this._loadFromDisk();
   }
 
-  _defaultState() {
-    return {
-      botName: config.botName || "Shahzad Zakhmi 007",
-      ownerName: config.ownerName || "Shahzad MD",
-      ownerNumber: String(config.ownerNumber || process.env.OWNER_NUMBER || "").replace(/[^0-9]/g, ""),
-      prefix: config.prefix || ".",
-      mode: "PUBLIC",
-      allowedUsers: [],
-      blockedUsers: [],
-      toggles: {
-        antilink: false,
-        antidelete: false,
-        autoviewonce: false,
-      },
-    };
-  }
-
-  _loadInitialState() {
-    const base = this._defaultState();
+  _loadFromDisk() {
     try {
-      if (fs.existsSync(this.filePath)) {
-        const raw = JSON.parse(fs.readFileSync(this.filePath, "utf8"));
-        if (raw && typeof raw === "object") {
-          return {
-            ...base,
-            ...raw,
-            allowedUsers: Array.isArray(raw.allowedUsers) ? raw.allowedUsers : base.allowedUsers,
-            blockedUsers: Array.isArray(raw.blockedUsers) ? raw.blockedUsers : base.blockedUsers,
-            toggles: {
-              ...base.toggles,
-              ...(raw.toggles && typeof raw.toggles === "object" ? raw.toggles : {}),
-            },
-          };
-        }
+      if (!fs.existsSync(this.filePath)) {
+        const fresh = {
+          ...DEFAULT_STATE,
+          groups: {},
+          warnings: {},
+          toggles: {},
+          updatedAt: Date.now(),
+        };
+        this._writeToDisk(fresh);
+        return fresh;
       }
+      const raw = fs.readFileSync(this.filePath, "utf8");
+      if (!raw || !raw.trim()) {
+        return {
+          ...DEFAULT_STATE,
+          groups: {},
+          warnings: {},
+          toggles: {},
+          updatedAt: Date.now(),
+        };
+      }
+      const parsed = JSON.parse(raw);
+      return {
+        ...DEFAULT_STATE,
+        ...parsed,
+        mode: parsed?.mode === "PRIVATE" ? "PRIVATE" : "PUBLIC",
+        prefix: typeof parsed?.prefix === "string" && parsed.prefix.trim() ? parsed.prefix.trim() : config.prefix,
+        botName: typeof parsed?.botName === "string" && parsed.botName.trim() ? parsed.botName.trim() : config.botName,
+        ownerName:
+          typeof parsed?.ownerName === "string" && parsed.ownerName.trim() ? parsed.ownerName.trim() : config.ownerName,
+        groups: parsed?.groups && typeof parsed.groups === "object" ? parsed.groups : {},
+        warnings: parsed?.warnings && typeof parsed.warnings === "object" ? parsed.warnings : {},
+        toggles: parsed?.toggles && typeof parsed.toggles === "object" ? parsed.toggles : {},
+      };
     } catch {
-      // Fall back to clean default state if file is unreadable
+      return {
+        ...DEFAULT_STATE,
+        groups: {},
+        warnings: {},
+        toggles: {},
+        updatedAt: Date.now(),
+      };
     }
-    this._persist(base);
-    return base;
   }
 
-  _persist(nextState = this.state) {
-    const tmpPath = `${this.filePath}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(nextState, null, 2), "utf8");
-    fs.renameSync(tmpPath, this.filePath);
+  _writeToDisk(nextState) {
+    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+    const tmpFile = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(nextState, null, 2), "utf8");
+    fs.renameSync(tmpFile, this.filePath);
   }
 
   getState() {
     return {
       ...this.state,
-      allowedUsers: [...this.state.allowedUsers],
-      blockedUsers: [...this.state.blockedUsers],
+      groups: { ...this.state.groups },
+      warnings: { ...this.state.warnings },
       toggles: { ...this.state.toggles },
     };
   }
 
-  updateState(patch = {}) {
-    if (!patch || typeof patch !== "object") {
-      return this.getState();
-    }
+  setMode(mode) {
+    const normalized = String(mode || "").trim().toUpperCase() === "PRIVATE" ? "PRIVATE" : "PUBLIC";
     this.state = {
       ...this.state,
-      ...patch,
-      allowedUsers: Array.isArray(patch.allowedUsers)
-        ? [...patch.allowedUsers]
-        : this.state.allowedUsers,
-      blockedUsers: Array.isArray(patch.blockedUsers)
-        ? [...patch.blockedUsers]
-        : this.state.blockedUsers,
-      toggles: {
-        ...this.state.toggles,
-        ...(patch.toggles && typeof patch.toggles === "object" ? patch.toggles : {}),
-      },
+      mode: normalized,
+      updatedAt: Date.now(),
     };
-    this._persist(this.state);
-    return this.getState();
-  }
-
-  setMode(mode) {
-    const normalized = String(mode || "").toUpperCase() === "PRIVATE" ? "PRIVATE" : "PUBLIC";
-    return this.updateState({ mode: normalized }).mode;
+    this._writeToDisk(this.state);
+    return this.state.mode;
   }
 
   setPrefix(prefix) {
-    const clean = String(prefix || ".").trim() || ".";
-    return this.updateState({ prefix: clean }).prefix;
+    const clean = String(prefix || "").trim();
+    if (!clean) return this.state.prefix;
+    this.state = {
+      ...this.state,
+      prefix: clean,
+      updatedAt: Date.now(),
+    };
+    this._writeToDisk(this.state);
+    return this.state.prefix;
   }
 
-  setToggle(name, value) {
-    const key = String(name || "").toLowerCase();
-    return this.updateState({
-      toggles: {
-        ...this.state.toggles,
-        [key]: Boolean(value),
+  getGroup(groupId) {
+    return this.state.groups[groupId] || { rules: "", antilink: false, badwords: [] };
+  }
+
+  setGroup(groupId, patch) {
+    const current = this.getGroup(groupId);
+    this.state = {
+      ...this.state,
+      groups: {
+        ...this.state.groups,
+        [groupId]: { ...current, ...patch },
       },
-    }).toggles;
+      updatedAt: Date.now(),
+    };
+    this._writeToDisk(this.state);
+    return this.state.groups[groupId];
   }
 
-  allowUser(num) {
-    const clean = String(num || "").replace(/[^0-9]/g, "");
-    if (!clean) return this.getState().allowedUsers;
-    const set = new Set(this.state.allowedUsers);
-    set.add(clean);
-    return this.updateState({ allowedUsers: Array.from(set) }).allowedUsers;
+  addWarning(scopeId, memberId, limit = 2) {
+    const key = `${scopeId}::${memberId}`;
+    const current = this.state.warnings[key] || { count: 0, limit };
+    const nextCount = current.count + 1;
+    this.state = {
+      ...this.state,
+      warnings: {
+        ...this.state.warnings,
+        [key]: { count: nextCount, limit: current.limit || limit },
+      },
+      updatedAt: Date.now(),
+    };
+    this._writeToDisk(this.state);
+    return this.state.warnings[key];
   }
 
-  disallowUser(num) {
-    const clean = String(num || "").replace(/[^0-9]/g, "");
-    const next = this.state.allowedUsers.filter((x) => x !== clean);
-    return this.updateState({ allowedUsers: next }).allowedUsers;
-  }
-
-  blockUser(num) {
-    const clean = String(num || "").replace(/[^0-9]/g, "");
-    if (!clean) return this.getState().blockedUsers;
-    const set = new Set(this.state.blockedUsers);
-    set.add(clean);
-    return this.updateState({ blockedUsers: Array.from(set) }).blockedUsers;
-  }
-
-  unblockUser(num) {
-    const clean = String(num || "").replace(/[^0-9]/g, "");
-    const next = this.state.blockedUsers.filter((x) => x !== clean);
-    return this.updateState({ blockedUsers: next }).blockedUsers;
+  resetWarnings(scopeId, memberId) {
+    const key = `${scopeId}::${memberId}`;
+    const nextWarnings = { ...this.state.warnings };
+    delete nextWarnings[key];
+    this.state = {
+      ...this.state,
+      warnings: nextWarnings,
+      updatedAt: Date.now(),
+    };
+    this._writeToDisk(this.state);
   }
 }
 
