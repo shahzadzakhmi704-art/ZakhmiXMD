@@ -1,4 +1,4 @@
-Const express = require("express");
+const express = require("express");
 const cors = require("cors");
 const fs = require("fs");
 const os = require("os");
@@ -18,6 +18,13 @@ const { getSongTrack } = require("./ytMusic");
 const { buildStickerBuffer } = require("./stickerMaker");
 const { runNewFeaturesIfMatched } = require("./newFeatures");
 const { runExtraToolsIfMatched } = require("./extraTools");
+const { createWebServer: buildFixedWebServer } = require("./webServer");
+const {
+  getAllExistingCommandNames,
+  getAvailableExpansionCommands,
+  runExpansionFromIndex,
+  expansionStore,
+} = require("./expansionBridge");
 const {
   unwrapMsg,
   getQuotedFromMsg,
@@ -53,10 +60,17 @@ const groupWarnings = new Map();
 const afkUsers = new Map();
 const recentViewOnceByChat = new Map();
 
-// Per-session anti-link settings so multiple numbers never clash
 const sessionAntiLinkAuto = new Map();
 const sessionAntiLinkDisabledGroups = new Map();
 const antiLinkStrikes = new Map();
+
+function normalizePhone(input) {
+  return String(input || "").replace(/[^0-9]/g, "");
+}
+
+function normalizeJidUser(jid = "") {
+  return String(jid).split(":")[0].split("@")[0].replace(/[^0-9]/g, "");
+}
 
 function getSessionAntiLinkConfig(sessionPhone = "") {
   const key = normalizePhone(sessionPhone) || "default";
@@ -299,6 +313,14 @@ const PRIORITY_HANDLED_COMMANDS = new Set([
   "antilink_on",
   "antilink_off",
 ]);
+
+const EXISTING_COMMAND_SET = getAllExistingCommandNames({
+  all100Commands: ALL_100_COMMANDS,
+  shortAliases: SHORT_COMMAND_ALIASES,
+  workingMenuCommands: WORKING_MENU_COMMANDS,
+  priorityCommands: PRIORITY_HANDLED_COMMANDS,
+  ownerOnlyCommands: OWNER_ONLY_COMMANDS,
+});
 
 const HEAVY_REACTION_PRESETS = {
   heavy: ["🔥", "⚡", "👑", "💀", "💣", "🚀"],
@@ -557,7 +579,7 @@ const SHAYARI_LIST = [
 ];
 
 function getMenuCommandCount() {
-  return WORKING_MENU_COMMANDS.length;
+  return WORKING_MENU_COMMANDS.length + getAvailableExpansionCommands(EXISTING_COMMAND_SET).length;
 }
 
 process.on("uncaughtException", (err) => {
@@ -580,14 +602,6 @@ function withTimeout(promise, ms, label = "Operation timed out") {
     timerId = setTimeout(() => reject(new Error(label)), ms);
   });
   return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timerId));
-}
-
-function normalizePhone(input) {
-  return String(input || "").replace(/[^0-9]/g, "");
-}
-
-function normalizeJidUser(jid = "") {
-  return String(jid).split(":")[0].split("@")[0].replace(/[^0-9]/g, "");
 }
 
 function getConfiguredOwnerNumber() {
@@ -730,6 +744,18 @@ function collectTextFromMessageObject(msgObj) {
   return parts.filter(Boolean).join(" ").trim();
 }
 
+function extractQuotedText(quotedMsgObj) {
+  if (!quotedMsgObj || typeof quotedMsgObj !== "object") return "";
+  const m = unwrapMsg(quotedMsgObj);
+  return String(
+    m.conversation ||
+      m.extendedTextMessage?.text ||
+      m.imageMessage?.caption ||
+      m.videoMessage?.caption ||
+      ""
+  ).trim();
+}
+
 async function resolveChannelJidInfo(sock, rawArg = "", quotedMsg = null) {
   const combinedText = [
     String(rawArg || "").trim(),
@@ -779,11 +805,22 @@ function buildCleanMenuCardText(state) {
   const modeVal = getBotMode().toLowerCase();
   const prefixVal = state?.prefix || ".";
   const uptimeStr = formatUptimeReadable(Date.now() - startTime);
+  const expCmds = getAvailableExpansionCommands(EXISTING_COMMAND_SET);
 
   const commandLines = WORKING_MENU_COMMANDS.map((cmd) => {
     const emoji = getCommandEmoji(cmd);
     return `• *${prefixVal}${cmd}* ${emoji}`;
   });
+
+  const expLines =
+    expCmds.length > 0
+      ? [
+          "",
+          `✨ *EXPANSION COMMANDS (${expCmds.length})*`,
+          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+          ...expCmds.map((c) => `• *${prefixVal}${c.name}* ⚡`),
+        ]
+      : [];
 
   return [
     `╔═══════════════════════════════╗`,
@@ -792,15 +829,16 @@ function buildCleanMenuCardText(state) {
     "",
     `╭─ *BOT STATUS* ───────────────`,
     `│ 👑 *Owner*    : ${ownerTitle}`,
-    `│ ⚡ *Commands* : ${WORKING_MENU_COMMANDS.length}`,
+    `│ ⚡ *Commands* : ${getMenuCommandCount()}`,
     `│ ⏱️ *Uptime*   : ${uptimeStr}`,
     `│ 🌐 *Mode*     : ${modeVal}`,
     `│ 🔣 *Prefix*   : ${prefixVal}`,
     `╰──────────────────────────────`,
     "",
-    `📜 *COMMANDS LIST (${WORKING_MENU_COMMANDS.length})*`,
+    `📜 *CORE COMMANDS (${WORKING_MENU_COMMANDS.length})*`,
     `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
     ...commandLines,
+    ...expLines,
     `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
     `⚡ *Created by Shahzad Zakhmi* 👑`,
   ].join("\n");
@@ -813,10 +851,18 @@ function buildFullCommandsListText(state) {
     (name, idx) => `${idx + 1}. *${prefixVal}${name}* ${getCommandEmoji(name)}`
   ).join("\n");
 
+  const expCmds = getAvailableExpansionCommands(EXISTING_COMMAND_SET);
+  const expFormatted =
+    expCmds.length > 0
+      ? `\n\n*EXPANSION COMMANDS (${expCmds.length})*\n` +
+        expCmds.map((item, idx) => `${idx + 1}. *${prefixVal}${item.name}* — ${item.description}`).join("\n")
+      : "";
+
   return [
-    `*${botTitle} — WORKING COMMANDS (${WORKING_MENU_COMMANDS.length})*`,
+    `*${botTitle} — WORKING COMMANDS (${getMenuCommandCount()})*`,
     "",
     allCmdsFormatted,
+    expFormatted,
     "",
     `⚡ *Created by Shahzad Zakhmi* 👑`,
   ]
@@ -893,18 +939,6 @@ function extractInteractiveText(msg) {
     } catch {}
   }
   return "";
-}
-
-function extractQuotedText(quotedMsgObj) {
-  if (!quotedMsgObj || typeof quotedMsgObj !== "object") return "";
-  const m = unwrapMsg(quotedMsgObj);
-  return String(
-    m.conversation ||
-      m.extendedTextMessage?.text ||
-      m.imageMessage?.caption ||
-      m.videoMessage?.caption ||
-      ""
-  ).trim();
 }
 
 function hasViewOnceFlag(msgObj) {
@@ -1640,6 +1674,16 @@ async function handleIncomingMessage({
 }
 
 async function attachSocketEvents(sock, cleanNumber) {
+  sock.ev.on("group-participants.update", async (ev) => {
+    try {
+      const groupId = ev?.id;
+      const authorNum = normalizeJidUser(ev?.author);
+      if (groupId && authorNum && ev?.action === "add") {
+        expansionStore.recordMemberAdd(groupId, authorNum, Date.now());
+      }
+    } catch {}
+  });
+
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
     if (type !== "notify" && type !== "append") return;
     for (const msg of messages || []) {
@@ -2997,6 +3041,26 @@ async function attachSocketEvents(sock, cleanNumber) {
             state
           );
           if (ranFallback) continue;
+
+          const metaForExp = isGroup ? await fetchGroupMetaSafe(sock, chatId) : null;
+          const adminForExp = isGroup ? await isUserGroupAdmin(sock, chatId, senderId, senderNum) : false;
+
+          const ranExpansion = await runExpansionFromIndex({
+            sock,
+            chatId,
+            msg,
+            parsed: parsedDirect,
+            senderId,
+            senderNum,
+            isGroup,
+            isOwner: owner,
+            isAdmin: Boolean(adminForExp || owner),
+            groupMeta: metaForExp || {},
+            quotedMsg: quotedMsg || getQuotedFromMsg(msg),
+            startTime,
+            existingCommandSet: EXISTING_COMMAND_SET,
+          });
+          if (ranExpansion) continue;
         }
 
         const result = await handleIncomingMessage({
@@ -3227,273 +3291,20 @@ function restoreSavedSessions() {
 }
 
 function createWebServer() {
-  const app = express();
-  const apiKey = process.env.PAIRING_API_KEY || "";
-
-  app.use(cors());
-  app.use(express.json());
-  app.use(express.urlencoded({ extended: true }));
-
-  app.get("/", (req, res) => {
-    res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.send(`<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SHAHZAD ZAKHMI 007 — SHAHZAD MD</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      font-family: "Courier New", Courier, monospace;
-      background-color: #030704;
-      background-image:
-        linear-gradient(rgba(0, 255, 102, 0.05) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(0, 255, 102, 0.05) 1px, transparent 1px),
-        radial-gradient(circle at top, rgba(0, 255, 102, 0.14), #030704 70%);
-      background-size: 28px 28px, 28px 28px, 100% 100%;
-      color: #dcfce7;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 18px;
-    }
-    .panel {
-      width: 100%;
-      max-width: 500px;
-      background: rgba(6, 15, 10, 0.92);
-      border: 1px solid rgba(0, 255, 102, 0.45);
-      box-shadow: 0 0 28px rgba(0, 255, 102, 0.16), inset 0 0 18px rgba(0, 255, 102, 0.05);
-      border-radius: 18px;
-      padding: 24px;
-    }
-    .tag {
-      display: inline-block;
-      padding: 3px 10px;
-      border-radius: 999px;
-      border: 1px solid rgba(0, 255, 102, 0.45);
-      background: rgba(0, 255, 102, 0.09);
-      color: #00ff66;
-      font-size: 11px;
-      font-weight: bold;
-      margin-bottom: 6px;
-    }
-    h1 { margin: 0; font-size: 20px; color: #00ff66; }
-    .sub { margin: 4px 0 0; color: #86efac; font-size: 12px; line-height: 1.5; }
-    .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 16px 0; }
-    .stat-box {
-      background: rgba(2, 10, 5, 0.88);
-      border: 1px solid rgba(0, 255, 102, 0.25);
-      border-radius: 10px;
-      padding: 10px 8px;
-      text-align: center;
-    }
-    .stat-label { font-size: 10px; color: #86efac; }
-    .stat-val { font-size: 14px; font-weight: bold; color: #00ff66; margin-top: 4px; }
-    .form-row { display: grid; grid-template-columns: 112px 1fr; gap: 8px; margin-bottom: 12px; }
-    select, input {
-      width: 100%;
-      padding: 12px;
-      border-radius: 10px;
-      border: 1px solid rgba(0, 255, 102, 0.35);
-      background: #020905;
-      color: #00ff66;
-      font-family: inherit;
-      font-size: 14px;
-    }
-    .btn-pair {
-      width: 100%;
-      padding: 13px;
-      border: 1px solid #00ff66;
-      border-radius: 10px;
-      background: rgba(0, 255, 102, 0.16);
-      color: #00ff66;
-      font-family: inherit;
-      font-weight: bold;
-      font-size: 14px;
-      cursor: pointer;
-    }
-    .result {
-      margin-top: 14px;
-      padding: 14px;
-      border-radius: 10px;
-      background: #020905;
-      border: 1px solid rgba(0, 255, 102, 0.35);
-      font-size: 13px;
-      line-height: 1.55;
-    }
-    .code-box {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      margin: 10px 0;
-      padding: 10px 12px;
-      border-radius: 8px;
-      border: 1px dashed rgba(0, 255, 102, 0.55);
-      background: rgba(0, 255, 102, 0.06);
-    }
-    .code-val { font-size: 22px; font-weight: bold; letter-spacing: 3px; color: #00ff66; user-select: all; }
-    .btn-copy {
-      padding: 8px 14px;
-      border-radius: 8px;
-      border: 1px solid #00ff66;
-      background: rgba(0, 255, 102, 0.18);
-      color: #00ff66;
-      font-family: inherit;
-      font-weight: bold;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .details-list { margin: 6px 0 0; padding-left: 18px; color: #bbf7d0; font-size: 12px; }
-    .err { color: #f87171; }
-    .footer-links { margin-top: 16px; display: flex; gap: 10px; flex-wrap: wrap; }
-    .channel-btn {
-      flex: 1;
-      text-align: center;
-      text-decoration: none;
-      padding: 11px 14px;
-      border-radius: 10px;
-      border: 1px solid rgba(250, 204, 21, 0.65);
-      background: rgba(250, 204, 21, 0.12);
-      color: #fde047;
-      font-weight: bold;
-      font-size: 12px;
-    }
-  </style>
-</head>
-<body>
-  <div class="panel">
-    <div class="tag">NEON MATRIX • BAILEYS ENGINE</div>
-    <h1>SHAHZAD ZAKHMI 007</h1>
-    <p class="sub">SHAHZAD MD — WhatsApp Pairing Portal (Capacity up to ${MAX_CONCURRENT_SESSIONS} Sessions)</p>
-
-    <div class="stats-grid">
-      <div class="stat-box"><div class="stat-label">API Status</div><div id="stApi" class="stat-val">CHECKING</div></div>
-      <div class="stat-box"><div class="stat-label">Sessions</div><div id="stSessions" class="stat-val">0</div></div>
-      <div class="stat-box"><div class="stat-label">Commands</div><div id="stCmds" class="stat-val">${getMenuCommandCount()}</div></div>
-    </div>
-
-    <div class="form-row">
-      <select id="cc">
-        <option value="92" selected>🇵🇰 +92</option>
-        <option value="91">🇮🇳 +91</option>
-        <option value="971">🇦🇪 +971</option>
-        <option value="966">🇸🇦 +966</option>
-        <option value="1">🇺🇸 +1</option>
-        <option value="44">🇬🇧 +44</option>
-      </select>
-      <input id="phone" type="tel" autocomplete="off" placeholder="3256326517 or 923256326517" />
-    </div>
-
-    <button id="btn" type="button" class="btn-pair">⚡ Generate Pairing Code</button>
-    <div id="out" class="result" style="display:none;"></div>
-
-    <div class="footer-links">
-      <a class="channel-btn" href="${getChannelUrl()}" target="_blank" rel="noopener noreferrer">
-        Join WhatsApp Channel
-      </a>
-    </div>
-  </div>
-
-  <script>
-    let latestPairCode = "";
-    function showOutput(htmlContent) {
-      const out = document.getElementById("out");
-      if (!out) return;
-      out.style.display = "block";
-      out.innerHTML = htmlContent;
-    }
-    async function refreshHealth() {
-      try {
-        const r = await fetch("/health");
-        const j = await r.json();
-        document.getElementById("stApi").textContent = r.ok && j.status === "ok" ? "ONLINE" : "DEGRADED";
-        document.getElementById("stSessions").textContent = String(j.connectedSessions ?? 0);
-        if (j.totalCommands) document.getElementById("stCmds").textContent = String(j.totalCommands);
-      } catch {
-        document.getElementById("stApi").textContent = "OFFLINE";
-      }
-    }
-    function buildFullPhone() {
-      const cc = String(document.getElementById("cc").value || "").replace(/[^0-9]/g, "");
-      const raw = String(document.getElementById("phone").value || "").replace(/[^0-9]/g, "");
-      if (!raw) return "";
-      if (raw.startsWith(cc) && raw.length >= 10) return raw;
-      if (raw.startsWith("0") && raw.length >= 10) return cc + raw.slice(1);
-      return cc + raw;
-    }
-    async function pairNow() {
-      const btn = document.getElementById("btn");
-      const phone = buildFullPhone();
-      if (phone.length < 8 || phone.length > 15) {
-        showOutput("<span class='err'>Error: Enter a valid phone number (8-15 digits).</span>");
-        return;
-      }
-      btn.disabled = true;
-      showOutput("Generating pairing code for <b>+" + phone + "</b>...");
-      try {
-        const res = await fetch("/api/pair", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ phone, phoneNumber: phone })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
-          showOutput("<span class='err'>Error: " + (data.message || "Failed") + "</span>");
-        } else if (data.alreadyLinked) {
-          showOutput(
-            "<div><b>Status:</b> Already connected ✓ (+" + phone + ")</div>" +
-            "<ul class='details-list'><li>This account is already linked and active.</li><li>Use <b>.menu</b> in WhatsApp to view commands.</li></ul>"
-          );
-        } else {
-          latestPairCode = String(data.code || data.pairingCode || "").trim();
-          showOutput(
-            "<div><b>Pairing Code Generated for +" + phone + ":</b></div>" +
-            "<div class='code-box'><span class='code-val'>" + latestPairCode + "</span>" +
-            "<button id='copyBtn' type='button' class='btn-copy'>Copy Code</button></div>" +
-            "<ul class='details-list'>" +
-            "<li>Open WhatsApp &gt; <b>Linked Devices</b> &gt; <b>Link a Device</b>.</li>" +
-            "<li>Select <b>Link with phone number instead</b> and enter <b>" + latestPairCode + "</b>.</li>" +
-            "<li>Code expires shortly—enter it promptly on the phone.</li>" +
-            "</ul>"
-          );
-          document.getElementById("copyBtn").addEventListener("click", () => {
-            if (navigator.clipboard) {
-              navigator.clipboard.writeText(latestPairCode).then(() => {
-                document.getElementById("copyBtn").textContent = "Copied ✓";
-              }).catch(() => {});
-            }
-          });
-        }
-        refreshHealth();
-      } catch (e) {
-        showOutput("<span class='err'>Error: " + e.message + "</span>");
-      } finally {
-        btn.disabled = false;
-      }
-    }
-    document.getElementById("btn").addEventListener("click", pairNow);
-    refreshHealth();
-  </script>
-</body>
-</html>`);
-  });
-
-  app.get("/health", (req, res) => {
-    const st = store.getState();
-    res.status(200).json({
-      status: "ok",
-      botName: st.botName,
-      ownerName: st.ownerName,
-      connectedSessions: getConnectedSessionCount(),
-      maxSessions: MAX_CONCURRENT_SESSIONS,
-      totalCommands: getMenuCommandCount(),
-      uptimeMs: Date.now() - startTime,
-      lastError: lastConnectionError,
-    });
+  const app = buildFixedWebServer({
+    store,
+    config,
+    normalizePhone,
+    startOrPairWhatsAppSession,
+    getConnectedSessionCount,
+    getMenuCommandCount,
+    getChannelUrl,
+    getStartTime: () => startTime,
+    getLastError: () => lastConnectionError,
+    setLastError: (errMsg) => {
+      lastConnectionError = errMsg;
+    },
+    maxSessions: MAX_CONCURRENT_SESSIONS,
   });
 
   app.get("/api/session/status", (req, res) => {
@@ -3509,36 +3320,6 @@ function createWebServer() {
       updatedAt: Date.now(),
     };
     return res.json({ success: true, session: info });
-  });
-
-  app.post("/api/pair", async (req, res) => {
-    if (apiKey) {
-      const provided = req.headers["x-api-key"] || req.body?.apiKey || "";
-      if (provided !== apiKey) {
-        return res.status(401).json({ success: false, message: "Unauthorized pairing request." });
-      }
-    }
-
-    try {
-      const rawPhone = req.body?.phoneNumber || req.body?.phone || "";
-      const phone = normalizePhone(rawPhone);
-      const result = await startOrPairWhatsAppSession(phone, { wantCode: true });
-      return res.json({
-        success: true,
-        phone,
-        code: result.code,
-        pairingCode: result.code,
-        alreadyLinked: result.code === "ALREADY_CONNECTED",
-        instructions: [
-          "Open WhatsApp on your phone and go to Linked Devices > Link a Device.",
-          "Tap 'Link with phone number instead' and enter the pairing code.",
-        ],
-        session: result.status,
-      });
-    } catch (err) {
-      lastConnectionError = err?.message || String(err);
-      return res.status(400).json({ success: false, message: err?.message || "Pairing failed." });
-    }
   });
 
   return app;
