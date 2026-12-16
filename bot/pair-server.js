@@ -1,95 +1,125 @@
 const express = require("express");
 const cors = require("cors");
-const config = require("./src/config");
-const {
-  startBot,
-  requestRealWhatsAppPairingCode,
-  getConnectedSessionCount,
-  getSessionStatus,
-} = require("./src/index");
 
-const app = express();
-
-app.use(cors());
-app.use(express.json({ limit: "1mb" }));
-
-function isAuthorized(req) {
-  if (!config.pairApiKey) return true;
-  const headerKey =
-    req.headers["x-api-key"] ||
-    req.headers["authorization"]?.replace(/^Bearer\s+/i, "") ||
-    "";
-  return headerKey === config.pairApiKey;
+let botModule = {};
+try {
+  botModule = require("./src/index");
+} catch {
+  try {
+    botModule = require("../src/index");
+  } catch {
+    botModule = {};
+  }
 }
 
-app.get("/health", (_req, res) => {
-  res.json({
-    ok: true,
-    botName: config.botName,
-    version: config.version,
-    channelJid: config.channelJid,
-    officialChannelUrl: config.officialChannelUrl,
-    connectedSessions: getConnectedSessionCount(),
-  });
-});
+const app = express();
+const PORT = Number(process.env.PORT || 8080);
 
-app.get("/api/session/status", (req, res) => {
-  if (!isAuthorized(req)) {
-    return res.status(401).json({ success: false, message: "Unauthorized request." });
-  }
-  const phone = String(req.query?.phone || "").replace(/[^0-9]/g, "").trim();
-  if (!phone) {
-    return res.status(400).json({ success: false, message: "Phone query parameter is required." });
-  }
-  const session = getSessionStatus(phone);
-  return res.json({
-    success: true,
-    phone,
-    session,
-    connectedSessions: getConnectedSessionCount(),
+app.use(cors());
+app.use(express.json());
+
+function cleanPhone(raw = "") {
+  return String(raw || "").replace(/[^0-9]/g, "").trim();
+}
+
+app.get("/", (_req, res) => {
+  res.status(200).json({
+    ok: true,
+    service: "ZakhmiXMD Pair Server",
+    primaryConnected:
+      typeof botModule.isPrimaryConnected === "function"
+        ? botModule.isPrimaryConnected()
+        : false,
+    connectedSessions:
+      typeof botModule.getConnectedSessionCount === "function"
+        ? botModule.getConnectedSessionCount()
+        : 0,
   });
 });
 
 app.post("/api/pair", async (req, res) => {
-  if (!isAuthorized(req)) {
-    return res.status(401).json({ success: false, message: "Unauthorized pairing request." });
-  }
-
   try {
     const rawPhone = req.body?.phone || req.body?.phoneNumber || "";
-    const cleanPhone = String(rawPhone).replace(/[^0-9]/g, "").trim();
-    if (cleanPhone.length < 8 || cleanPhone.length > 15) {
+    const phone = cleanPhone(rawPhone);
+
+    if (phone.length < 8 || phone.length > 15) {
       return res.status(400).json({
         success: false,
-        message: "Please provide a valid phone number with country code.",
+        message: "Please enter a valid WhatsApp number with country code.",
       });
     }
 
-    const code = await requestRealWhatsAppPairingCode(cleanPhone);
-    const session = getSessionStatus(cleanPhone);
+    if (typeof botModule.requestRealWhatsAppPairingCode !== "function") {
+      return res.status(500).json({
+        success: false,
+        message: "Pairing handler is not available on bot module.",
+      });
+    }
 
-    return res.json({
+    const code = await botModule.requestRealWhatsAppPairingCode(phone);
+    const session =
+      typeof botModule.getSessionStatus === "function"
+        ? botModule.getSessionStatus(phone)
+        : {
+            phone,
+            status: code === "ALREADY_CONNECTED" ? "connected" : "pairing_pending",
+            connected: code === "ALREADY_CONNECTED",
+          };
+
+    return res.status(200).json({
       success: true,
-      phone: cleanPhone,
       code,
       pairingCode: code,
       session,
-      connectedSessions: getConnectedSessionCount(),
     });
   } catch (err) {
     return res.status(500).json({
       success: false,
-      message: err?.message || "Failed to generate WhatsApp pairing code.",
+      message: err?.message || "Failed to generate pairing code.",
     });
   }
 });
 
-const port = config.port || 8080;
-app.listen(port, () => {
-  console.log(`${config.botName} pairing server listening on port ${port}`);
-  startBot().catch((err) => {
-    console.error("Bot startup warning:", err?.message || err);
+app.get("/api/pair", (req, res) => {
+  const phone = cleanPhone(req.query?.phone || "");
+  if (!phone) {
+    return res.status(400).json({
+      success: false,
+      message: "Phone parameter is required.",
+    });
+  }
+
+  const session =
+    typeof botModule.getSessionStatus === "function"
+      ? botModule.getSessionStatus(phone)
+      : { phone, status: "unknown", connected: false };
+
+  return res.status(200).json({
+    success: true,
+    session,
   });
 });
 
-module.exports = app;
+app.get("/api/session/status", (req, res) => {
+  const phone = cleanPhone(req.query?.phone || "");
+  if (!phone) {
+    return res.status(400).json({
+      success: false,
+      message: "Phone query parameter is required.",
+    });
+  }
+
+  const session =
+    typeof botModule.getSessionStatus === "function"
+      ? botModule.getSessionStatus(phone)
+      : { phone, status: "unknown", connected: false };
+
+  return res.status(200).json({
+    success: true,
+    session,
+  });
+});
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Pair server listening on port ${PORT}`);
+});
