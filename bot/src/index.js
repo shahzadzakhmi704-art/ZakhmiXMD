@@ -298,6 +298,19 @@ async function requestRealWhatsAppPairingCode(phoneNumber) {
   return code;
 }
 
+function loadPairServerIfPresent() {
+  const candidates = [
+    path.join(process.cwd(), "pair server.js"),
+    path.join(process.cwd(), "src", "pair server.js"),
+  ];
+  for (const file of candidates) {
+    if (fs.existsSync(file)) {
+      require(file);
+      return;
+    }
+  }
+}
+
 async function startBot() {
   fs.mkdirSync(config.dataDir, { recursive: true });
   fs.mkdirSync(config.sessionsDir, { recursive: true });
@@ -320,7 +333,7 @@ async function startBot() {
   }
 
   if (require.main === module) {
-    require("../server");
+    loadPairServerIfPresent();
   }
 }
 
