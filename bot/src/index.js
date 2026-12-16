@@ -3,6 +3,7 @@ const cors = require("cors");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const crypto = require("crypto");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
 const config = require("./config");
@@ -36,27 +37,46 @@ const startTime = Date.now();
 const store = new PersistentStore();
 
 const MAX_CONCURRENT_SESSIONS = Number(process.env.MAX_CONCURRENT_SESSIONS || 1000);
-const DEFAULT_CHANNEL_JID = "120363435062010597@newsletter";
-const DEFAULT_CHANNEL_URL = "https://whatsapp.com/channel/0029VbEwikpFsn0bMgleYj0c";
+const DEFAULT_CHANNEL_JID = "120363412390960714@newsletter";
+const DEFAULT_CHANNEL_URL = "https://whatsapp.com/channel/0029Vb9kgmeld7nQ2BCcte22";
+const DEFAULT_CHANNEL_INVITE = "0029Vb9kgmeld7nQ2BCcte22";
 const DEFAULT_DP_URL =
   "https://raw.githubusercontent.com/shahzadzakhmi704-art/ZakhmiXMD/refs/heads/main/design_03_panel_2.png";
 
 const KNOWN_CHANNEL_INVITE_JIDS = {
+  [DEFAULT_CHANNEL_INVITE]: DEFAULT_CHANNEL_JID,
   "0029VbEZVfY7T8bSdql9DV2H": "120363408546920144@newsletter",
-  "0029VbEwikpFsn0bMgleYj0c": DEFAULT_CHANNEL_JID,
+  "0029VbEwikpFsn0bMgleYj0c": "120363435062010597@newsletter",
 };
 
 const groupWarnings = new Map();
 const afkUsers = new Map();
 const recentViewOnceByChat = new Map();
-let antiLinkAutoEnabled = true;
-const antiLinkDisabledGroups = new Set();
+
+// Per-session anti-link settings so multiple numbers never clash
+const sessionAntiLinkAuto = new Map();
+const sessionAntiLinkDisabledGroups = new Map();
 const antiLinkStrikes = new Map();
 
-function isGroupAntiLinkActive(chatId) {
+function getSessionAntiLinkConfig(sessionPhone = "") {
+  const key = normalizePhone(sessionPhone) || "default";
+  if (!sessionAntiLinkAuto.has(key)) {
+    sessionAntiLinkAuto.set(key, true);
+  }
+  if (!sessionAntiLinkDisabledGroups.has(key)) {
+    sessionAntiLinkDisabledGroups.set(key, new Set());
+  }
+  return {
+    autoEnabled: Boolean(sessionAntiLinkAuto.get(key)),
+    disabledGroups: sessionAntiLinkDisabledGroups.get(key),
+  };
+}
+
+function isGroupAntiLinkActive(chatId, sessionPhone = "") {
   if (!chatId || !chatId.endsWith("@g.us")) return false;
-  if (antiLinkDisabledGroups.has(chatId)) return false;
-  return antiLinkAutoEnabled;
+  const cfg = getSessionAntiLinkConfig(sessionPhone);
+  if (cfg.disabledGroups.has(chatId)) return false;
+  return cfg.autoEnabled;
 }
 
 const OWNER_ONLY_COMMANDS = new Set([
@@ -186,6 +206,7 @@ const SHORT_COMMAND_ALIASES = {
   mv: "movie",
   tr: "translate",
   gid: "jid",
+  r: "react",
 };
 
 const WORKING_MENU_COMMANDS = [
@@ -238,6 +259,7 @@ const WORKING_MENU_COMMANDS = [
   "qr",
   "quote",
   "rate",
+  "react",
   "report",
   "resetwarn",
   "reverse",
@@ -277,6 +299,15 @@ const PRIORITY_HANDLED_COMMANDS = new Set([
   "antilink_on",
   "antilink_off",
 ]);
+
+const HEAVY_REACTION_PRESETS = {
+  heavy: ["🔥", "⚡", "👑", "💀", "💣", "🚀"],
+  fire: ["🔥", "🌋", "💥", "⚡"],
+  crown: ["👑", "💎", "⚜️", "🏆"],
+  love: ["❤️", "🖤", "💘", "🌹"],
+  dark: ["🖤", "🦇", "🌑", "💀"],
+  boss: ["😎", "🕶️", "👑", "⚡"],
+};
 
 const SMART_COMMAND_REACTIONS = {
   "8ball": "🎱",
@@ -329,6 +360,8 @@ const SMART_COMMAND_REACTIONS = {
   qr: "📱",
   quote: "💬",
   rate: "⭐",
+  react: "⚡",
+  r: "⚡",
   report: "🚨",
   resetwarn: "✅",
   reverse: "🔁",
@@ -409,7 +442,6 @@ const SMART_COMMAND_REACTIONS = {
   k: "🚫",
   kick: "🚫",
   kickall: "🚫",
-  react: "⚡",
   getfile: "📄",
   delfile: "🗑️",
   status: "📊",
@@ -443,6 +475,39 @@ async function reactToCommandMessage(sock, chatId, msg, parsedCmd) {
   const emoji = getReactionForCommand(parsedCmd?.command, parsedCmd?.rawCmd);
   if (!emoji) return;
   await sock.sendMessage(chatId, { react: { text: emoji, key: msg.key } }).catch(() => {});
+}
+
+function pickHeavyEmoji(rawInput = "") {
+  const cleaned = String(rawInput || "").trim();
+  if (!cleaned) {
+    const list = HEAVY_REACTION_PRESETS.heavy;
+    return list[Math.floor(Math.random() * list.length)];
+  }
+  const lower = cleaned.toLowerCase();
+  if (HEAVY_REACTION_PRESETS[lower]) {
+    const list = HEAVY_REACTION_PRESETS[lower];
+    return list[Math.floor(Math.random() * list.length)];
+  }
+  const firstToken = cleaned.split(/\s+/)[0];
+  return firstToken || "⚡";
+}
+
+async function handleDotReactCommand(sock, chatId, msg, quotedMsg, rawArgs = "") {
+  const targetKey = quotedMsg?.key || msg?.key;
+  if (!targetKey || typeof sock.sendMessage !== "function") return;
+
+  const chosenEmoji = pickHeavyEmoji(rawArgs);
+  await sock.sendMessage(chatId, { react: { text: chosenEmoji, key: targetKey } }).catch(() => {});
+
+  const heavyLines = [
+    "⚡ *COMMAND LOCKED & LOADED* ⚡",
+    "",
+    `🎯 *Reaction:* ${chosenEmoji}`,
+    `👑 *Engine:* SHAHZAD ZAKHMI 007`,
+    `🔥 *Status:* Full power active — zero mercy on lag!`,
+  ];
+
+  await sock.sendMessage(chatId, { text: heavyLines.join("\n") }, { quoted: msg }).catch(() => {});
 }
 
 const FUN_FACTS = [
@@ -951,12 +1016,21 @@ async function isUserGroupAdmin(sock, chatId, userJid, userNum = "") {
   });
 }
 
-async function handleAntiLinkEnforcement(sock, chatId, msg, senderId, senderNum, text, isSessionSelf) {
+async function handleAntiLinkEnforcement(
+  sock,
+  chatId,
+  msg,
+  senderId,
+  senderNum,
+  text,
+  isSessionSelf,
+  sessionPhone = ""
+) {
   if (!chatId.endsWith("@g.us")) return false;
-  if (!isGroupAntiLinkActive(chatId)) return false;
+  if (!isGroupAntiLinkActive(chatId, sessionPhone)) return false;
   if (!containsAnyLink(text)) return false;
 
-  const ownerBypass = isAuthorizedOwner(senderNum, "", isSessionSelf);
+  const ownerBypass = isAuthorizedOwner(senderNum, sessionPhone, isSessionSelf);
   const adminBypass = await isUserGroupAdmin(sock, chatId, senderId, senderNum);
   if (ownerBypass || adminBypass) {
     return false;
@@ -966,7 +1040,8 @@ async function handleAntiLinkEnforcement(sock, chatId, msg, senderId, senderNum,
     await sock.sendMessage(chatId, { delete: msg.key }).catch(() => {});
   }
 
-  const strikeKey = `${chatId}:${senderNum || senderId}`;
+  const sessKey = normalizePhone(sessionPhone) || "default";
+  const strikeKey = `${sessKey}:${chatId}:${senderNum || senderId}`;
   const prevStrikes = antiLinkStrikes.get(strikeKey) || 0;
   const nextStrikes = prevStrikes + 1;
   antiLinkStrikes.set(strikeKey, nextStrikes);
@@ -1570,7 +1645,8 @@ async function attachSocketEvents(sock, cleanNumber) {
     for (const msg of messages || []) {
       try {
         if (!msg?.message || !msg?.key) continue;
-        if (!markMessageOnce(msg.key.id)) continue;
+        const dedupKey = `${cleanNumber}:${msg.key.id || ""}`;
+        if (!markMessageOnce(dedupKey)) continue;
 
         const chatId = msg.key.remoteJid;
         if (
@@ -1656,9 +1732,11 @@ async function attachSocketEvents(sock, cleanNumber) {
               ? "off"
               : String(parsedDirect.args[0] || "").toLowerCase();
 
+          const sessCfg = getSessionAntiLinkConfig(cleanNumber);
+
           if (sub === "on" || sub === "enable") {
-            antiLinkAutoEnabled = true;
-            antiLinkDisabledGroups.delete(chatId);
+            sessionAntiLinkAuto.set(cleanNumber, true);
+            sessCfg.disabledGroups.delete(chatId);
             await sock.sendMessage(
               chatId,
               {
@@ -1672,7 +1750,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               { quoted: msg }
             );
           } else if (sub === "off" || sub === "disable") {
-            antiLinkDisabledGroups.add(chatId);
+            sessCfg.disabledGroups.add(chatId);
             await sock.sendMessage(
               chatId,
               {
@@ -1681,7 +1759,7 @@ async function attachSocketEvents(sock, cleanNumber) {
               { quoted: msg }
             );
           } else {
-            const active = isGroupAntiLinkActive(chatId);
+            const active = isGroupAntiLinkActive(chatId, cleanNumber);
             await sock.sendMessage(
               chatId,
               {
@@ -1701,13 +1779,19 @@ async function attachSocketEvents(sock, cleanNumber) {
             senderId,
             senderNum,
             trimmedText,
-            isSessionSelf
+            isSessionSelf,
+            cleanNumber
           );
           if (handledLink) continue;
         }
 
         if (parsedDirect) {
           if (OWNER_ONLY_COMMANDS.has(parsedDirect.command) && !owner) continue;
+
+          if (parsedDirect.command === "react") {
+            await handleDotReactCommand(sock, chatId, msg, quotedMsg, parsedDirect.rawArgs);
+            continue;
+          }
 
           await reactToCommandMessage(sock, chatId, msg, parsedDirect);
 
@@ -2970,6 +3054,17 @@ async function attachSocketEvents(sock, cleanNumber) {
   });
 }
 
+function buildUniqueBrowserTuple(cleanNumber) {
+  const browsers = [
+    ["Ubuntu", "Chrome", "20.0.04"],
+    ["Windows", "Chrome", "124.0.0.0"],
+    ["Mac OS", "Chrome", "124.0.0.0"],
+  ];
+  const hash = crypto.createHash("sha256").update(String(cleanNumber || "")).digest("hex");
+  const idx = parseInt(hash.slice(0, 4), 16) % browsers.length;
+  return browsers[idx];
+}
+
 async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}) {
   const cleanNumber = normalizePhone(phoneNumber);
   if (cleanNumber.length < 8 || cleanNumber.length > 15) {
@@ -2993,7 +3088,7 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
 
     const baileys = require("@whiskeysockets/baileys");
     const makeWASocket = baileys.default || baileys.makeWASocket;
-    const { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason, Browsers } = baileys;
+    const { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason } = baileys;
 
     const existing = activeSockets.get(cleanNumber);
     if (existing && !wantCode) {
@@ -3024,10 +3119,7 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
       "WhatsApp version fetch timeout."
     );
 
-    const browserTuple =
-      typeof Browsers?.ubuntu === "function"
-        ? Browsers.ubuntu("Chrome")
-        : ["Ubuntu", "Chrome", "20.0.04"];
+    const browserTuple = buildUniqueBrowserTuple(cleanNumber);
 
     const sock = makeWASocket({
       version,
@@ -3037,7 +3129,7 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
       qrTimeout: 60000,
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 60000,
-      keepAliveIntervalMs: 15000,
+      keepAliveIntervalMs: 20000,
       markOnlineOnConnect: false,
       syncFullHistory: false,
     });
@@ -3050,7 +3142,7 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
       const { connection, lastDisconnect } = update || {};
       if (connection === "open") {
         lastConnectionError = null;
-        antiLinkAutoEnabled = true;
+        sessionAntiLinkAuto.set(cleanNumber, true);
         setSessionStatus(cleanNumber, "open", { lastError: null });
         console.log(`[ShahzadXMD] WhatsApp linked & open: +${cleanNumber} (Anti-link auto-enabled)`);
       } else if (connection === "close") {
@@ -3088,7 +3180,7 @@ async function startOrPairWhatsAppSession(phoneNumber, { wantCode = false } = {}
       return { code: "STARTED", status: sessionStatusByPhone.get(cleanNumber) };
     }
 
-    await sleep(1500);
+    await sleep(1800);
     const rawCode = await withTimeout(
       sock.requestPairingCode(cleanNumber),
       20000,
