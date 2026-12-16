@@ -6,9 +6,13 @@ export const metadata: Metadata = {
   description: "Official Dashboard & Command Tutorial Portal",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
-    <html lang="ur" dir="rtl">
+    <html lang="en" dir="ltr">
       <body
         style={{
           margin: 0,
