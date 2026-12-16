@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
   rateMap.set(ip, now);
 
   const backendUrl = process.env.BOT_BACKEND_URL || process.env.BACKEND_URL || "";
-  const apiKey = process.env.PAIRING_API_KEY || "";
+  const apiKey = process.env.PAIRING_API_KEY || process.env.PAIR_API_KEY || "";
 
   if (!backendUrl) {
     return NextResponse.json(
