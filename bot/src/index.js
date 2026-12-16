@@ -19,7 +19,7 @@ try {
     sessionsDir: path.join(process.cwd(), "sessions"),
     mediaDir: path.join(process.cwd(), "media"),
     autoReconnect: true,
-    port: process.env.PORT || 8080,
+    port: Number(process.env.PORT || 8080),
   };
 }
 
@@ -226,7 +226,7 @@ async function createWhatsAppSession(phone = "primary", options = {}) {
       if (!loggedOut && config.autoReconnect !== false) {
         setTimeout(() => {
           createWhatsAppSession(cleanPhone).catch(() => {});
-        }, 3000);
+        }, 5000);
       }
     }
   });
@@ -328,6 +328,9 @@ async function requestRealWhatsAppPairingCode(phoneNumber) {
 
 function loadPairServerIfPresent() {
   const candidates = [
+    path.join(process.cwd(), "pair-server.js"),
+    path.join(process.cwd(), "bot", "pair-server.js"),
+    path.join(__dirname, "..", "pair-server.js"),
     path.join(process.cwd(), "pair server.js"),
     path.join(process.cwd(), "bot", "pair server.js"),
     path.join(__dirname, "..", "pair server.js"),
@@ -335,9 +338,10 @@ function loadPairServerIfPresent() {
   for (const file of candidates) {
     if (fs.existsSync(file)) {
       require(file);
-      return;
+      return true;
     }
   }
+  return false;
 }
 
 async function startBot() {
@@ -345,7 +349,13 @@ async function startBot() {
   fs.mkdirSync(config.sessionsDir || path.join(process.cwd(), "sessions"), { recursive: true });
   fs.mkdirSync(config.mediaDir || path.join(process.cwd(), "media"), { recursive: true });
 
-  await createWhatsAppSession("primary");
+  if (require.main === module) {
+    loadPairServerIfPresent();
+  }
+
+  createWhatsAppSession("primary").catch((err) => {
+    console.error("Primary session error:", err?.message || err);
+  });
 
   try {
     const sessionsDir = config.sessionsDir || path.join(process.cwd(), "sessions");
@@ -361,16 +371,11 @@ async function startBot() {
   } catch {
     // Ignore session scan errors
   }
-
-  if (require.main === module) {
-    loadPairServerIfPresent();
-  }
 }
 
 if (require.main === module) {
   startBot().catch((err) => {
     console.error("Failed to start bot:", err);
-    process.exit(1);
   });
 }
 
