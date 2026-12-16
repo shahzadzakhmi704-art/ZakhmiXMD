@@ -8,9 +8,36 @@ const {
   fetchLatestBaileysVersion,
 } = require("@whiskeysockets/baileys");
 
-const config = require("./config");
-const { PersistentStore } = require("./store");
-const { handleCommand } = require("./commands100");
+let config;
+try {
+  config = require("./config");
+} catch {
+  config = {
+    botName: "Shahzad Zakhmi 007",
+    logLevel: "silent",
+    dataDir: path.join(process.cwd(), "data"),
+    sessionsDir: path.join(process.cwd(), "sessions"),
+    mediaDir: path.join(process.cwd(), "media"),
+    autoReconnect: true,
+    port: process.env.PORT || 8080,
+  };
+}
+
+let PersistentStore;
+try {
+  ({ PersistentStore } = require("./store"));
+} catch {
+  PersistentStore = class {
+    constructor() {}
+  };
+}
+
+let handleCommand;
+try {
+  ({ handleCommand } = require("./commands100"));
+} catch {
+  handleCommand = () => ({ handled: false });
+}
 
 const store = new PersistentStore();
 const logger = pino({ level: config.logLevel || "silent" });
@@ -25,7 +52,8 @@ function normalizePhone(raw = "") {
 }
 
 function getSessionDir(phone) {
-  return path.join(config.sessionsDir, `session_${normalizePhone(phone) || "primary"}`);
+  const baseDir = config.sessionsDir || path.join(process.cwd(), "sessions");
+  return path.join(baseDir, `session_${normalizePhone(phone) || "primary"}`);
 }
 
 function setSessionStatus(phone, patch = {}) {
@@ -151,7 +179,7 @@ async function createWhatsAppSession(phone = "primary", options = {}) {
     logger,
     auth: state,
     printQRInTerminal: false,
-    browser: [config.botName, "Chrome", "1.0.0"],
+    browser: [config.botName || "Shahzad Zakhmi 007", "Chrome", "1.0.0"],
   });
 
   socketsByPhone.set(cleanPhone, sock);
@@ -195,7 +223,7 @@ async function createWhatsAppSession(phone = "primary", options = {}) {
         lastError: lastDisconnect?.error?.message || null,
       });
 
-      if (!loggedOut && config.autoReconnect) {
+      if (!loggedOut && config.autoReconnect !== false) {
         setTimeout(() => {
           createWhatsAppSession(cleanPhone).catch(() => {});
         }, 3000);
@@ -227,7 +255,7 @@ async function createWhatsAppSession(phone = "primary", options = {}) {
         store
       );
 
-      if (result.handled) {
+      if (result && result.handled) {
         if (result.action === "PAIR_REQUEST" && result.phone) {
           try {
             const code = await requestRealWhatsAppPairingCode(result.phone);
@@ -301,7 +329,8 @@ async function requestRealWhatsAppPairingCode(phoneNumber) {
 function loadPairServerIfPresent() {
   const candidates = [
     path.join(process.cwd(), "pair server.js"),
-    path.join(process.cwd(), "src", "pair server.js"),
+    path.join(process.cwd(), "bot", "pair server.js"),
+    path.join(__dirname, "..", "pair server.js"),
   ];
   for (const file of candidates) {
     if (fs.existsSync(file)) {
@@ -312,14 +341,15 @@ function loadPairServerIfPresent() {
 }
 
 async function startBot() {
-  fs.mkdirSync(config.dataDir, { recursive: true });
-  fs.mkdirSync(config.sessionsDir, { recursive: true });
-  fs.mkdirSync(config.mediaDir, { recursive: true });
+  fs.mkdirSync(config.dataDir || path.join(process.cwd(), "data"), { recursive: true });
+  fs.mkdirSync(config.sessionsDir || path.join(process.cwd(), "sessions"), { recursive: true });
+  fs.mkdirSync(config.mediaDir || path.join(process.cwd(), "media"), { recursive: true });
 
   await createWhatsAppSession("primary");
 
   try {
-    const entries = fs.readdirSync(config.sessionsDir, { withFileTypes: true });
+    const sessionsDir = config.sessionsDir || path.join(process.cwd(), "sessions");
+    const entries = fs.readdirSync(sessionsDir, { withFileTypes: true });
     for (const entry of entries) {
       if (entry.isDirectory() && entry.name.startsWith("session_") && entry.name !== "session_primary") {
         const subPhone = normalizePhone(entry.name.replace(/^session_/, ""));
