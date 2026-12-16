@@ -18,13 +18,6 @@ const { getSongTrack } = require("./ytMusic");
 const { buildStickerBuffer } = require("./stickerMaker");
 const { runNewFeaturesIfMatched } = require("./newFeatures");
 const { runExtraToolsIfMatched } = require("./extraTools");
-const { createWebServer: buildFixedWebServer } = require("./webServer");
-const {
-  getAllExistingCommandNames,
-  getAvailableExpansionCommands,
-  runExpansionFromIndex,
-  expansionStore,
-} = require("./expansionBridge");
 const {
   unwrapMsg,
   getQuotedFromMsg,
@@ -38,6 +31,52 @@ const {
   sendLoveVoice,
   simulatedHackScan,
 } = require("./mediaAndCommandsHelper");
+
+function safeRequire(candidates = []) {
+  for (const p of candidates) {
+    try {
+      return require(p);
+    } catch (err) {
+      if (err && err.code === "MODULE_NOT_FOUND") continue;
+      throw err;
+    }
+  }
+  return null;
+}
+
+const webServerMod = safeRequire([
+  "./webServer",
+  "../webServer",
+  "./bot/src/webServer",
+  "../bot/src/webServer",
+]);
+
+const expansionBridgeMod = safeRequire([
+  "./expansionBridge",
+  "../expansionBridge",
+  "./bot/src/expansionBridge",
+  "../bot/src/expansionBridge",
+]);
+
+const buildFixedWebServer =
+  typeof webServerMod?.createWebServer === "function" ? webServerMod.createWebServer : null;
+
+const getAllExistingCommandNames =
+  typeof expansionBridgeMod?.getAllExistingCommandNames === "function"
+    ? expansionBridgeMod.getAllExistingCommandNames
+    : () => new Set();
+
+const getAvailableExpansionCommands =
+  typeof expansionBridgeMod?.getAvailableExpansionCommands === "function"
+    ? expansionBridgeMod.getAvailableExpansionCommands
+    : () => [];
+
+const runExpansionFromIndex =
+  typeof expansionBridgeMod?.runExpansionFromIndex === "function"
+    ? expansionBridgeMod.runExpansionFromIndex
+    : async () => false;
+
+const expansionStore = expansionBridgeMod?.expansionStore || null;
 
 const execFileAsync = promisify(execFile);
 const startTime = Date.now();
@@ -1678,7 +1717,7 @@ async function attachSocketEvents(sock, cleanNumber) {
     try {
       const groupId = ev?.id;
       const authorNum = normalizeJidUser(ev?.author);
-      if (groupId && authorNum && ev?.action === "add") {
+      if (groupId && authorNum && ev?.action === "add" && typeof expansionStore?.recordMemberAdd === "function") {
         expansionStore.recordMemberAdd(groupId, authorNum, Date.now());
       }
     } catch {}
@@ -3043,7 +3082,9 @@ async function attachSocketEvents(sock, cleanNumber) {
           if (ranFallback) continue;
 
           const metaForExp = isGroup ? await fetchGroupMetaSafe(sock, chatId) : null;
-          const adminForExp = isGroup ? await isUserGroupAdmin(sock, chatId, senderId, senderNum) : false;
+          const adminForExp = isGroup
+            ? await isUserGroupAdmin(sock, chatId, senderId, senderNum)
+            : false;
 
           const ranExpansion = await runExpansionFromIndex({
             sock,
@@ -3290,22 +3331,110 @@ function restoreSavedSessions() {
   }
 }
 
-function createWebServer() {
-  const app = buildFixedWebServer({
-    store,
-    config,
-    normalizePhone,
-    startOrPairWhatsAppSession,
-    getConnectedSessionCount,
-    getMenuCommandCount,
-    getChannelUrl,
-    getStartTime: () => startTime,
-    getLastError: () => lastConnectionError,
-    setLastError: (errMsg) => {
-      lastConnectionError = errMsg;
-    },
-    maxSessions: MAX_CONCURRENT_SESSIONS,
+function createFallbackWebServer() {
+  const app = express();
+  app.use(cors());
+  app.use(express.json());
+  app.use(express.urlencoded({ extended: true }));
+
+  app.get("/", (req, res) => {
+    const st = store.getState();
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${st.botName || "Shahzad Zakhmi 007"}</title>
+  <style>
+    body { margin:0; font-family: monospace; background:#030704; color:#dcfce7; display:flex; align-items:center; justify-content:center; min-height:100vh; padding:16px; }
+    .box { max-width:460px; width:100%; border:1px solid #00ff66; border-radius:14px; padding:20px; background:#060f0a; }
+    input, button { width:100%; padding:11px; margin-top:10px; border-radius:8px; border:1px solid #00ff66; background:#020905; color:#00ff66; font-family:inherit; }
+    button { cursor:pointer; font-weight:bold; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2>${st.botName || "Shahzad Zakhmi 007"}</h2>
+    <p>WhatsApp Pairing Portal</p>
+    <input id="p" type="tel" placeholder="923256326517" />
+    <button id="b" type="button">Generate Pairing Code</button>
+    <pre id="out" style="white-space:pre-wrap;margin-top:12px;"></pre>
+  </div>
+  <script>
+    document.getElementById("b").addEventListener("click", async () => {
+      const phone = document.getElementById("p").value.replace(/[^0-9]/g, "");
+      const out = document.getElementById("out");
+      out.textContent = "Generating...";
+      try {
+        const r = await fetch("/api/pair", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone, phoneNumber: phone })
+        });
+        const d = await r.json();
+        out.textContent = d.success ? ("Code: " + (d.code || "Connected")) : ("Error: " + (d.message || "Failed"));
+      } catch (e) {
+        out.textContent = "Error: " + e.message;
+      }
+    });
+  </script>
+</body>
+</html>`);
   });
+
+  app.get("/health", (req, res) => {
+    const st = store.getState();
+    res.status(200).json({
+      status: "ok",
+      botName: st.botName,
+      ownerName: st.ownerName,
+      connectedSessions: getConnectedSessionCount(),
+      maxSessions: MAX_CONCURRENT_SESSIONS,
+      totalCommands: getMenuCommandCount(),
+      uptimeMs: Date.now() - startTime,
+      lastError: lastConnectionError,
+    });
+  });
+
+  app.post("/api/pair", async (req, res) => {
+    try {
+      const phone = normalizePhone(req.body?.phoneNumber || req.body?.phone || "");
+      const result = await startOrPairWhatsAppSession(phone, { wantCode: true });
+      return res.json({
+        success: true,
+        phone,
+        code: result.code,
+        pairingCode: result.code,
+        alreadyLinked: result.code === "ALREADY_CONNECTED",
+        session: result.status,
+      });
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err?.message || "Pairing failed." });
+    }
+  });
+
+  return app;
+}
+
+function createWebServer() {
+  const app = buildFixedWebServer
+    ? buildFixedWebServer({
+        store,
+        config,
+        normalizePhone,
+        startOrPairWhatsAppSession,
+        getConnectedSessionCount,
+        getMenuCommandCount,
+        getChannelUrl,
+        getStartTime: () => startTime,
+        getLastError: () => lastConnectionError,
+        setLastError: (errMsg) => {
+          lastConnectionError = errMsg;
+        },
+        maxSessions: MAX_CONCURRENT_SESSIONS,
+      })
+    : createFallbackWebServer();
 
   app.get("/api/session/status", (req, res) => {
     const phone = normalizePhone(req.query?.phone || req.query?.phoneNumber || "");
