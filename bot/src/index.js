@@ -1430,7 +1430,11 @@ async function handleRevealViewOnceDirect(sock, chatId, msg, quotedMsg) {
     if (inner.kind === "audio") {
       await sock.sendMessage(
         chatId,
-        { audio: got.buffer, mimetype: inner.node?.mimetype || "audio/ogg; codecs=opus", ptt: Boolean(inner.node?.ptt) },
+        {
+          audio: got.buffer,
+          mimetype: inner.node?.mimetype || "audio/ogg; codecs=opus",
+          ptt: Boolean(inner.node?.ptt),
+        },
         { quoted: msg }
       );
       return;
@@ -3638,7 +3642,7 @@ function scheduleReconnectForNumber(cleanNumber, delayMs = 3000) {
 
 async function startOrPairWhatsAppSession(
   phoneNumber,
-  { wantCode = false, forceFresh = false } = {}
+  { wantCode = false, forceFresh = true } = {}
 ) {
   const cleanNumber = normalizePhone(phoneNumber);
   if (cleanNumber.length < 8 || cleanNumber.length > 15) {
@@ -3660,8 +3664,8 @@ async function startOrPairWhatsAppSession(
     if (wantCode) {
       const now = Date.now();
       const lastReq = pairRateLimit.get(cleanNumber) || 0;
-      if (now - lastReq < 3000) {
-        throw new Error("Please wait 3 seconds before requesting another pairing code.");
+      if (now - lastReq < 4000) {
+        throw new Error("Please wait 4 seconds before requesting another pairing code.");
       }
       pairRateLimit.set(cleanNumber, now);
     }
@@ -3686,6 +3690,7 @@ async function startOrPairWhatsAppSession(
     if (existing) {
       try {
         existing.ev.removeAllListeners();
+        if (typeof existing.ws?.close === "function") existing.ws.close();
         existing.end(undefined);
       } catch {}
       activeSockets.delete(cleanNumber);
@@ -3693,18 +3698,17 @@ async function startOrPairWhatsAppSession(
     }
 
     const sessionDir = path.join(SESSIONS_ROOT, cleanNumber);
-    if (wantCode && forceFresh && fs.existsSync(sessionDir)) {
-      const credsFile = path.join(sessionDir, "creds.json");
-      let alreadyRegistered = false;
-      try {
-        if (fs.existsSync(credsFile)) {
-          const parsedCreds = JSON.parse(fs.readFileSync(credsFile, "utf8"));
-          alreadyRegistered = Boolean(parsedCreds?.registered);
-        }
-      } catch {}
-      if (!alreadyRegistered) {
-        fs.rmSync(sessionDir, { recursive: true, force: true });
+    const credsFile = path.join(sessionDir, "creds.json");
+    let alreadyRegistered = false;
+    try {
+      if (fs.existsSync(credsFile)) {
+        const parsedCreds = JSON.parse(fs.readFileSync(credsFile, "utf8"));
+        alreadyRegistered = Boolean(parsedCreds?.registered);
       }
+    } catch {}
+
+    if (wantCode && forceFresh && !alreadyRegistered && fs.existsSync(sessionDir)) {
+      fs.rmSync(sessionDir, { recursive: true, force: true });
     }
     fs.mkdirSync(sessionDir, { recursive: true });
 
@@ -3736,6 +3740,11 @@ async function startOrPairWhatsAppSession(
     const genId = (socketGenerationByPhone.get(cleanNumber) || 0) + 1;
     socketGenerationByPhone.set(cleanNumber, genId);
 
+    let resolveSocketReady;
+    const socketReadyPromise = new Promise((resolve) => {
+      resolveSocketReady = resolve;
+    });
+
     const sock = makeWASocket({
       version,
       auth: authConfig,
@@ -3763,14 +3772,21 @@ async function startOrPairWhatsAppSession(
 
     sock.ev.on("connection.update", (update) => {
       if (socketGenerationByPhone.get(cleanNumber) !== genId) return;
-      const { connection, lastDisconnect } = update || {};
+      const { connection, lastDisconnect, qr } = update || {};
+      if (qr || connection === "connecting") {
+        resolveSocketReady(true);
+      }
       if (connection === "open") {
+        resolveSocketReady(true);
         lastConnectionError = null;
         antiLinkAutoEnabled = true;
         registerSavedNumber(cleanNumber);
         setSessionStatus(cleanNumber, "open", { lastError: null });
-        console.log(`[ShahzadXMD] WhatsApp linked & open: +${cleanNumber} (Total: ${connectedNumbers.size})`);
+        console.log(
+          `[ShahzadXMD] WhatsApp linked & open: +${cleanNumber} (Total: ${connectedNumbers.size})`
+        );
       } else if (connection === "close") {
+        resolveSocketReady(false);
         if (activeSockets.get(cleanNumber) === sock) {
           activeSockets.delete(cleanNumber);
         }
@@ -3804,10 +3820,17 @@ async function startOrPairWhatsAppSession(
       return { code: "STARTED", status: sessionStatusByPhone.get(cleanNumber) };
     }
 
-    await sleep(1800);
+    await withTimeout(socketReadyPromise, 15000, "Socket initialization timed out.").catch(() => {});
+    await sleep(1200);
+
+    if (sock.authState?.creds?.registered) {
+      registerSavedNumber(cleanNumber);
+      return { code: "ALREADY_CONNECTED", status: sessionStatusByPhone.get(cleanNumber) };
+    }
+
     const rawCode = await withTimeout(
       sock.requestPairingCode(cleanNumber),
-      20000,
+      25000,
       "Pairing code request timed out."
     );
     const cleanCode = String(rawCode || "").replace(/[^A-Z0-9]/gi, "").toUpperCase();
