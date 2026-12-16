@@ -1,107 +1,29 @@
 const express = require("express");
 const cors = require("cors");
-
-let botModule = {};
-try {
-  botModule = require("./src/index");
-} catch {
-  try {
-    botModule = require("../src/index");
-  } catch {
-    botModule = {};
-  }
-}
+const config = require("./src/config");
+const botModule = require("./src/index");
+const {
+  requestRealWhatsAppPairingCode,
+  getConnectedSessionCount,
+} = botModule;
 
 const app = express();
-const PORT = Number(process.env.PORT || 8080);
+const PORT = Number(process.env.PORT || config.port || 8080);
 
 app.use(cors());
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
-function cleanPhone(raw = "") {
-  return String(raw || "").replace(/[^0-9]/g, "").trim();
-}
-
-app.get("/", (_req, res) => {
-  res.status(200).json({
+app.get("/health", (req, res) => {
+  res.json({
     ok: true,
-    service: "ZakhmiXMD Pair Server",
-    primaryConnected:
-      typeof botModule.isPrimaryConnected === "function"
-        ? botModule.isPrimaryConnected()
-        : false,
-    connectedSessions:
-      typeof botModule.getConnectedSessionCount === "function"
-        ? botModule.getConnectedSessionCount()
-        : 0,
-  });
-});
-
-app.post("/api/pair", async (req, res) => {
-  try {
-    const rawPhone = req.body?.phone || req.body?.phoneNumber || "";
-    const phone = cleanPhone(rawPhone);
-
-    if (phone.length < 8 || phone.length > 15) {
-      return res.status(400).json({
-        success: false,
-        message: "Please enter a valid WhatsApp number with country code.",
-      });
-    }
-
-    if (typeof botModule.requestRealWhatsAppPairingCode !== "function") {
-      return res.status(500).json({
-        success: false,
-        message: "Pairing handler is not available on bot module.",
-      });
-    }
-
-    const code = await botModule.requestRealWhatsAppPairingCode(phone);
-    const session =
-      typeof botModule.getSessionStatus === "function"
-        ? botModule.getSessionStatus(phone)
-        : {
-            phone,
-            status: code === "ALREADY_CONNECTED" ? "connected" : "pairing_pending",
-            connected: code === "ALREADY_CONNECTED",
-          };
-
-    return res.status(200).json({
-      success: true,
-      code,
-      pairingCode: code,
-      session,
-    });
-  } catch (err) {
-    return res.status(500).json({
-      success: false,
-      message: err?.message || "Failed to generate pairing code.",
-    });
-  }
-});
-
-app.get("/api/pair", (req, res) => {
-  const phone = cleanPhone(req.query?.phone || "");
-  if (!phone) {
-    return res.status(400).json({
-      success: false,
-      message: "Phone parameter is required.",
-    });
-  }
-
-  const session =
-    typeof botModule.getSessionStatus === "function"
-      ? botModule.getSessionStatus(phone)
-      : { phone, status: "unknown", connected: false };
-
-  return res.status(200).json({
-    success: true,
-    session,
+    bot: config.botName,
+    connectedSessions: getConnectedSessionCount(),
   });
 });
 
 app.get("/api/session/status", (req, res) => {
-  const phone = cleanPhone(req.query?.phone || "");
+  const phone = String(req.query?.phone || "").replace(/[^0-9]/g, "").trim();
   if (!phone) {
     return res.status(400).json({
       success: false,
@@ -120,6 +42,59 @@ app.get("/api/session/status", (req, res) => {
   });
 });
 
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Pair server listening on port ${PORT}`);
+app.post("/api/pair", async (req, res) => {
+  try {
+    if (config.pairApiKey) {
+      const key = String(req.headers["x-api-key"] || "");
+      if (key !== config.pairApiKey) {
+        return res
+          .status(401)
+          .json({ success: false, message: "Invalid API key." });
+      }
+    }
+
+    const phone = String(req.body?.phoneNumber || req.body?.phone || "").replace(
+      /[^0-9]/g,
+      ""
+    );
+    if (phone.length < 8 || phone.length > 15) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Please enter a valid WhatsApp number with country code (8 to 15 digits).",
+      });
+    }
+
+    const code = await requestRealWhatsAppPairingCode(phone);
+    if (code === "ALREADY_CONNECTED") {
+      return res.json({
+        success: true,
+        alreadyLinked: true,
+        pairingCode: null,
+        code: "CONNECTED",
+        message: "This number is already paired and connected.",
+      });
+    }
+
+    return res.json({
+      success: true,
+      alreadyLinked: false,
+      pairingCode: code,
+      code,
+      message: "Pairing code generated from WhatsApp socket.",
+    });
+  } catch (err) {
+    return res.status(400).json({
+      success: false,
+      message: err.message || "Could not generate pairing code.",
+    });
+  }
 });
+
+if (require.main === module) {
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Pair server running on port ${PORT}`);
+  });
+}
+
+module.exports = app;
